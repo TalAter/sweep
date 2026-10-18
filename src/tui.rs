@@ -404,12 +404,13 @@ impl Ui {
                     for (glyph, text, selected) in
                         [("N", "o", !self.run_focused), ("Y", "es", self.run_focused)]
                     {
-                        if glyph == "Y" {
-                            spans.push(Span::raw("  "));
-                        }
                         let mut choice = action(glyph, text, true, selected);
                         choice[0].style = choice[0].style.add_modifier(Modifier::UNDERLINED);
+                        let padding =
+                            Span::styled(" ", Style::default().bg(choice[0].style.bg.unwrap()));
+                        spans.push(padding.clone());
                         spans.extend(choice);
+                        spans.push(padding);
                     }
                     spans
                 };
@@ -840,7 +841,7 @@ mod tests {
     #[test]
     fn approval_prompt_names_choices_and_selected_enter_behavior() {
         let mut ui = resolved(InsightKind::Clear);
-        assert!(screen(&ui, 80, 24).contains("Run installer? No  Yes"));
+        assert!(screen(&ui, 80, 24).contains("Run installer?  No  Yes"));
         ui.key(key(KeyCode::Right));
         ui.key(key(KeyCode::Left));
         assert_eq!(ui.key(key(KeyCode::Enter)), Action::Cancel);
@@ -925,13 +926,13 @@ mod tests {
             view.behaviors = (0..40).map(|n| (format!("Operation {n}"), false)).collect();
         }
         let before = screen(&ui, 50, 15);
-        assert!(before.contains("Run installer? No  Yes"));
+        assert!(before.contains("Run installer?  No  Yes"));
         for _ in 0..40 {
             ui.key(key(KeyCode::PageDown));
         }
         let after = screen(&ui, 50, 15);
         assert!(after.contains("Operation 39"));
-        assert!(after.contains("Run installer? No  Yes"));
+        assert!(after.contains("Run installer?  No  Yes"));
         assert_ne!(before, after);
     }
 
@@ -2058,7 +2059,16 @@ mod action_tests {
             .iter()
             .map(|c| c.symbol())
             .collect::<String>();
-        assert!(text.contains("Run installer? No  Yes"));
+        assert!(text.contains("Run installer?  No  Yes"));
+        let no = buffer
+            .content
+            .windows(2)
+            .position(|cells| cells[0].symbol() == "N" && cells[1].symbol() == "o")
+            .unwrap();
+        for index in [no - 1, no + 2] {
+            assert_eq!(buffer.content[index].symbol(), " ");
+            assert_eq!(buffer.content[index].bg, buffer.content[no].bg);
+        }
         assert!(buffer.content.iter().any(|c| c.symbol() == "Y"
             && c.modifier.contains(Modifier::UNDERLINED)
             && c.fg == Color::Rgb(245, 186, 74)
