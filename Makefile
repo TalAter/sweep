@@ -3,6 +3,7 @@ check:
 	cargo fmt --check
 	cargo clippy --locked --all-targets -- -D warnings
 	cargo test --locked
+	cargo test --locked --release canned_environment_is_debug_only
 test:
 	cargo test --locked
 build:

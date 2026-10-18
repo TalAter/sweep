@@ -21,12 +21,23 @@ changing a behavior; add a meaningful regression test for missing contracts.
 - Test UI state and focused Ratatui buffer contracts, then exercise a real PTY:
   navigation, Unicode editing, resize, scrolling, approval, cancellation, child
   terminal handoff, and restoration after errors and signals.
-- Use native macOS and disposable Linux container checks; neither replaces the
-  other. Fix regressions instead of weakening assertions. Remove redundant tests
-  when their contracts remain covered.
+- Fix regressions instead of weakening assertions. Remove redundant tests when
+  their contracts remain covered.
 
 Use focused `cargo test <filter>` or `cargo test --test <target>` while working.
-Before committing Rust changes, run `cargo fmt --check`,
-`cargo clippy --all-targets -- -D warnings`, and relevant tests. For integrated
-changes, run `make check`, `make terminal`, and `make linux-test`. Report gaps
-explicitly. Documentation-only edits need direct verification, not new tests.
+Choose verification by the change, not by running every suite after every edit:
+
+- Before committing Rust changes: `cargo fmt --check`,
+  `cargo clippy --locked --all-targets -- -D warnings`, and relevant
+  `cargo test --locked` coverage. Use `make check` for integrated changes or
+  when the affected scope is unclear; it includes the release-only seam check.
+- For terminal/UI changes: also run `make terminal` (both PTY suites).
+- For dependency/build-environment changes or environment-specific failures:
+  use `make linux-test` for a clean container build. It is optional for routine
+  native Linux development; it does not replace macOS coverage.
+- For documentation-only changes: verify the edited content directly.
+
+`make check && make terminal` runs the full native verification. CI runs both
+commands on Linux and macOS for pushes and pull requests. Local commits have no
+automatic Git hook; agents must run the applicable checks and report gaps.
+Do not repeat successful checks unless further changes or failures warrant it.

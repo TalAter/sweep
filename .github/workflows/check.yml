@@ -13,10 +13,5 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - run: cargo fmt --check
-      - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo test --locked
-      - run: cargo build --locked
-      - run: python3 tests/terminal.py target/debug/sweep
-      - run: python3 tests/help_terminal.py target/debug/sweep
-      - run: cargo test --locked --release canned_environment_is_debug_only
+      - run: make check
+      - run: make terminal

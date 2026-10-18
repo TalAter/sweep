@@ -11,9 +11,9 @@ Preserve CLI behavior, terminal quality, configuration, and persisted data.
 Read [architecture](docs/architecture.md) for non-obvious contracts and
 [GLOSSARY.md](GLOSSARY.md) for domain vocabulary. Keep docs concise and current.
 
-Use Cargo for dependencies and workflows. Before committing Rust changes, run
-`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and relevant
-`cargo test` coverage. Verify terminal interactions when UI behavior changes.
+Use Cargo for dependencies and workflows. Follow [testing.md](testing.md) to
+choose checks for each change before committing. Verify terminal interactions
+when UI behavior changes. Git hooks do not run these checks automatically.
 
 `~/.sweep/config.jsonc` (or `$SWEEP_HOME/config.jsonc`) contains live provider
 keys. Never print credentials. Tests use disposable homes, never the live home.
