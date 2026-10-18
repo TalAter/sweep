@@ -405,6 +405,9 @@ impl Ui {
                         [("N", "o", !self.run_focused), ("Y", "es", self.run_focused)]
                     {
                         let mut choice = action(glyph, text, true, selected);
+                        if selected {
+                            choice[1].style = choice[1].style.fg(body);
+                        }
                         choice[0].style = choice[0].style.add_modifier(Modifier::UNDERLINED);
                         let padding =
                             Span::styled(" ", Style::default().bg(choice[0].style.bg.unwrap()));
@@ -2039,7 +2042,7 @@ mod action_tests {
     use super::*;
     #[test]
     fn primary_keyboard_hint_keeps_gold_accent_and_compact_action_spacing() {
-        let ui = Ui::new(
+        let mut ui = Ui::new(
             Phase::Resolved(InsightView {
                 kind: InsightKind::Clear,
                 source: "example.com".into(),
@@ -2065,6 +2068,18 @@ mod action_tests {
             .windows(2)
             .position(|cells| cells[0].symbol() == "N" && cells[1].symbol() == "o")
             .unwrap();
+        let yes = buffer
+            .content
+            .windows(3)
+            .position(|cells| {
+                cells[0].symbol() == "Y" && cells[1].symbol() == "e" && cells[2].symbol() == "s"
+            })
+            .unwrap();
+        assert_eq!(buffer.content[no + 1].fg, palette(Appearance::Dark).body);
+        assert_eq!(
+            buffer.content[yes + 1].fg,
+            action_colors(Appearance::Dark).0
+        );
         for index in [no - 1, no + 2] {
             assert_eq!(buffer.content[index].symbol(), " ");
             assert_eq!(buffer.content[index].bg, buffer.content[no].bg);
@@ -2073,6 +2088,13 @@ mod action_tests {
             && c.modifier.contains(Modifier::UNDERLINED)
             && c.fg == Color::Rgb(245, 186, 74)
             && c.modifier.contains(Modifier::BOLD)));
+        ui.key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+        terminal.draw(|f| ui.render(f)).unwrap();
+        let buffer = terminal.backend().buffer();
+        assert_eq!(buffer.content[no + 1].fg, action_colors(Appearance::Dark).0);
+        for index in [yes + 1, yes + 2] {
+            assert_eq!(buffer.content[index].fg, palette(Appearance::Dark).body);
+        }
     }
 }
 impl Session {
