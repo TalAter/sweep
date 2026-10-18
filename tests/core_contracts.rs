@@ -464,6 +464,42 @@ fn executor_handles_early_exit_and_inherits_parent_environment() {
     assert_eq!(sweep::exec::run_script(&cmd, &bytes).unwrap(), 7);
 }
 #[test]
+fn concurrent_store_initialization_preserves_writes() {
+    use std::sync::{Arc, Barrier};
+
+    for _ in 0..20 {
+        let home = tempfile::tempdir().unwrap();
+        let barrier = Arc::new(Barrier::new(4));
+        let workers: Vec<_> = (0..4)
+            .map(|i| {
+                let path = home.path().to_owned();
+                let barrier = barrier.clone();
+                std::thread::spawn(move || -> anyhow::Result<()> {
+                    barrier.wait();
+                    let store = sweep::store::Store::open(&path)?;
+                    store.find_or_create_package(&format!("https://example.com/{i}"), "test")?;
+                    Ok(())
+                })
+            })
+            .collect();
+        let results: Vec<_> = workers.into_iter().map(|worker| worker.join()).collect();
+        for result in results {
+            assert!(
+                matches!(&result, Ok(Ok(()))),
+                "concurrent open failed: {result:?}"
+            );
+        }
+        let db = rusqlite::Connection::open(home.path().join("sweep.db")).unwrap();
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM packages", [], |row| row
+                .get::<_, i64>(0))
+                .unwrap(),
+            4
+        );
+    }
+}
+
+#[test]
 fn concurrent_cas_publication_never_exposes_partial_script() {
     use sha2::{Digest, Sha256};
     use std::sync::{Arc, Barrier};
@@ -473,19 +509,23 @@ fn concurrent_cas_publication_never_exposes_partial_script() {
     let barrier = Arc::new(Barrier::new(5));
     let mut workers = vec![];
     for _ in 0..4 {
-        let path = home.path().to_owned();
+        let store = sweep::store::Store::open(home.path()).unwrap();
         let bytes = bytes.clone();
         let sha = sha.clone();
         let barrier = barrier.clone();
         workers.push(std::thread::spawn(move || {
-            let store = sweep::store::Store::open(&path).unwrap();
             barrier.wait();
             store.save_script(&sha, &bytes).unwrap();
         }));
     }
     barrier.wait();
     let path = home.path().join("cache/scripts").join(sha);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "script was never published"
+        );
         match std::fs::read(&path) {
             Ok(actual) => {
                 assert_eq!(actual, *bytes);

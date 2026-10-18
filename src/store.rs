@@ -44,8 +44,28 @@ impl Store {
         let db = rusqlite::Connection::open(&db_path)?;
         // Raw commands and their secrets live here; keep them out of other users' reach.
         private(&db_path, 0o600)?;
-        db.busy_timeout(std::time::Duration::from_secs(5))?;
-        db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
+        let lock_timeout = std::time::Duration::from_secs(5);
+        // Concurrent first opens can race while switching to WAL. SQLite may
+        // return BUSY without invoking its busy handler for this lock upgrade.
+        // Retry only this idempotent pragma, within the normal lock wait budget.
+        db.busy_timeout(std::time::Duration::ZERO)?;
+        let deadline = std::time::Instant::now() + lock_timeout;
+        loop {
+            match db.execute_batch("PRAGMA journal_mode=WAL;") {
+                Err(error)
+                    if error.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy)
+                        && std::time::Instant::now() < deadline =>
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                result => {
+                    result?;
+                    break;
+                }
+            }
+        }
+        db.busy_timeout(lock_timeout)?;
+        db.execute_batch("PRAGMA foreign_keys=ON;
  CREATE TABLE IF NOT EXISTS schema_meta(version INTEGER PRIMARY KEY);
  CREATE TABLE IF NOT EXISTS packages(id INTEGER PRIMARY KEY,slug TEXT NOT NULL,source_url TEXT NOT NULL UNIQUE,current_sha256 TEXT,status TEXT NOT NULL,first_seen_at TEXT NOT NULL,installed_at TEXT,last_ran_at TEXT);
  CREATE TABLE IF NOT EXISTS invocations(id TEXT PRIMARY KEY,package_id INTEGER REFERENCES packages(id),ts_started TEXT NOT NULL,ts_finished TEXT,raw_input TEXT NOT NULL,url TEXT,final_url TEXT,sha256 TEXT,install_command_json TEXT,outcome TEXT NOT NULL,exit_code INTEGER,error_message TEXT);
