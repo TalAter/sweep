@@ -40,7 +40,8 @@ converted to script arguments. Use `-s --` for script arguments starting with
 Two isolated analysis passes run concurrently: one explains the script, the other
 checks attempts to manipulate the reviewer. Only an explicitly clean manipulation
 result allows an unqualified summary. Danger and untrusted analysis require typing
-`install`; other resolved states default to Cancel.
+`install`; other resolved states ask “Run installer?” with No selected by default. N/Y
+choose immediately; Left/Right select No/Yes and Enter confirms the selection.
 
 Analysis failure stays visible in the review and does not prevent approval.
 Detected manipulation always requires typing `install`, even when analysis fails.

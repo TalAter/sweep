@@ -120,6 +120,12 @@ impl Ui {
         }
         if !self.typing() {
             match key.code {
+                KeyCode::Char('n' | 'N') if !ctrl && !key.modifiers.contains(KeyModifiers::ALT) => {
+                    return Action::Cancel;
+                }
+                KeyCode::Char('y' | 'Y') if !ctrl && !key.modifiers.contains(KeyModifiers::ALT) => {
+                    return Action::Run;
+                }
                 KeyCode::Left => self.run_focused = false,
                 KeyCode::Right => self.run_focused = true,
                 KeyCode::Enter => {
@@ -393,9 +399,18 @@ impl Ui {
                 let spans = if self.typing() || matches!(self.phase, Phase::Loading { .. }) {
                     cancel
                 } else {
-                    let mut spans = cancel;
-                    spans.push(divider());
-                    spans.extend(action("Enter", " Run", true, self.run_focused));
+                    let mut spans =
+                        vec![Span::styled("Run installer? ", Style::default().fg(body))];
+                    for (glyph, text, selected) in
+                        [("N", "o", !self.run_focused), ("Y", "es", self.run_focused)]
+                    {
+                        if glyph == "Y" {
+                            spans.push(Span::raw("  "));
+                        }
+                        let mut choice = action(glyph, text, true, selected);
+                        choice[0].style = choice[0].style.add_modifier(Modifier::UNDERLINED);
+                        spans.extend(choice);
+                    }
                     spans
                 };
                 frame.render_widget(
@@ -810,6 +825,28 @@ mod tests {
         assert_eq!(ui.key(key(KeyCode::Enter)), Action::Run);
     }
     #[test]
+    fn approval_shortcuts_confirm_without_changing_selection() {
+        for (letter, expected) in [
+            ('n', Action::Cancel),
+            ('N', Action::Cancel),
+            ('y', Action::Run),
+            ('Y', Action::Run),
+        ] {
+            let mut ui = resolved(InsightKind::Clear);
+            assert_eq!(ui.key(key(KeyCode::Char(letter))), expected);
+        }
+    }
+
+    #[test]
+    fn approval_prompt_names_choices_and_selected_enter_behavior() {
+        let mut ui = resolved(InsightKind::Clear);
+        assert!(screen(&ui, 80, 24).contains("Run installer? No  Yes"));
+        ui.key(key(KeyCode::Right));
+        ui.key(key(KeyCode::Left));
+        assert_eq!(ui.key(key(KeyCode::Enter)), Action::Cancel);
+    }
+
+    #[test]
     fn loading_never_accepts_approval_and_resolved_focus_resets() {
         let mut ui = resolved(InsightKind::Clear);
         ui.key(key(KeyCode::Right));
@@ -817,6 +854,8 @@ mod tests {
             source: "example.com".into(),
         });
         assert_eq!(ui.key(key(KeyCode::Enter)), Action::None);
+        assert_eq!(ui.key(key(KeyCode::Char('y'))), Action::None);
+        assert_eq!(ui.key(key(KeyCode::Char('n'))), Action::None);
         assert_eq!(ui.key(key(KeyCode::Esc)), Action::Cancel);
         ui.transition(resolved(InsightKind::Clear).phase);
         assert_eq!(ui.key(key(KeyCode::Enter)), Action::Cancel);
@@ -825,6 +864,8 @@ mod tests {
     fn elevated_risk_requires_trimmed_case_sensitive_confirmation() {
         for kind in [InsightKind::Danger, InsightKind::Manipulation] {
             let mut ui = resolved(kind);
+            assert_eq!(ui.key(key(KeyCode::Char('y'))), Action::None);
+            assert_eq!(ui.key(key(KeyCode::Enter)), Action::None);
             ui.paste("INSTALL");
             assert_eq!(ui.key(key(KeyCode::Enter)), Action::None);
             assert_eq!(ui.editor.text(), "");
@@ -884,13 +925,13 @@ mod tests {
             view.behaviors = (0..40).map(|n| (format!("Operation {n}"), false)).collect();
         }
         let before = screen(&ui, 50, 15);
-        assert!(before.contains("Cancel"));
+        assert!(before.contains("Run installer? No  Yes"));
         for _ in 0..40 {
             ui.key(key(KeyCode::PageDown));
         }
         let after = screen(&ui, 50, 15);
         assert!(after.contains("Operation 39"));
-        assert!(after.contains("Cancel"));
+        assert!(after.contains("Run installer? No  Yes"));
         assert_ne!(before, after);
     }
 
@@ -2017,8 +2058,9 @@ mod action_tests {
             .iter()
             .map(|c| c.symbol())
             .collect::<String>();
-        assert!(text.contains("Esc Cancel │ Enter Run"));
-        assert!(buffer.content.iter().any(|c| c.symbol() == "E"
+        assert!(text.contains("Run installer? No  Yes"));
+        assert!(buffer.content.iter().any(|c| c.symbol() == "Y"
+            && c.modifier.contains(Modifier::UNDERLINED)
             && c.fg == Color::Rgb(245, 186, 74)
             && c.modifier.contains(Modifier::BOLD)));
     }
