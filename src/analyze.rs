@@ -804,24 +804,9 @@ mod tests {
 
     #[tokio::test]
     async fn cli_preserves_isolation_and_stdin_and_reaps_failed_calls() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
-        let program = dir.path().join("fake-claude");
+        let program = cli_fixture(dir.path(), "fake-claude");
         let log = dir.path().join("request");
-        std::fs::write(
-            &program,
-            format!(
-                r#"#!/bin/sh
-printf '%s\n' "$PWD" "$@" > '{}'
-cat >> '{}'
-printf '%s' '{{"manipulationDetected":false}}'
-"#,
-                log.display(),
-                log.display()
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
         let config = ResolvedProvider {
             name: "claude-code".into(),
             model: Some("test-model".into()),
@@ -851,13 +836,23 @@ printf '%s' '{{"manipulationDetected":false}}'
         assert!(request.contains("--model\ntest-model"));
         assert!(request.contains("User: first\n\nAssistant: bad json\n\nUser: Respond ONLY"));
         assert!(!request.starts_with(&std::env::current_dir().unwrap().display().to_string()));
-        std::fs::write(&program, "#!/bin/sh\necho 'CLI auth failed' >&2\nexit 9\n").unwrap();
+        let program = cli_fixture(dir.path(), "failed-claude");
         assert_eq!(
             call_cli(&config, "review", &[], &json!({}), &program)
                 .await
                 .unwrap_err(),
             "CLI auth failed"
         );
+    }
+
+    fn cli_fixture(home: &Path, name: &str) -> std::path::PathBuf {
+        let program = home.join(name);
+        std::os::unix::fs::symlink(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/claude-cli.sh"),
+            &program,
+        )
+        .unwrap();
+        program
     }
     #[tokio::test]
     async fn live_passes_start_concurrently_and_cancel_without_waiting_for_server() {
@@ -895,19 +890,9 @@ printf '%s' '{{"manipulationDetected":false}}'
 
     #[tokio::test]
     async fn cancelling_cli_work_terminates_the_subprocess() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
-        let program = dir.path().join("slow-claude");
+        let program = cli_fixture(dir.path(), "slow-claude");
         let pid_file = dir.path().join("pid");
-        std::fs::write(
-            &program,
-            format!(
-                "#!/bin/sh\necho $$ > '{}'\nexec sleep 60\n",
-                pid_file.display()
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
         let task = tokio::spawn(async move {
             call_cli(
                 &ResolvedProvider {
