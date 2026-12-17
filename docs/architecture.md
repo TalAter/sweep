@@ -107,7 +107,7 @@ caches are published only after the config.
 
 The welcome screen opens with a ray-traced curling shot (`src/wizard/intro`) that
 settles into the card. Each frame is a pure function of elapsed time, so slow
-terminals drop frames instead of lagging, and drawing stops once it settles. It
+drawing drops frames instead of stretching the shot, and drawing stops once it settles. It
 needs 256 colors and room for the house beside the logo; otherwise, or under the
 same environment opt-outs as help, the finished card appears at once. Until the
 card is complete, Esc, Ctrl-C, and signals cancel and any other key only reveals it.

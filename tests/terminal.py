@@ -380,9 +380,12 @@ def wizard_intro():
             elif end=='esc': s.send('\x1b')
             elif end=='signal': os.kill(s.pid(),signal.SIGTERM)
             else:
-                # Frost covers letters as the card is swept in, so wait for silence instead.
+                # Silence means settled only once the 6.7s shot is over: one frame of a debug
+                # build can take most of a second on a busy machine.
+                shot=time.monotonic()+7
+                while time.monotonic()<shot: s.pump(.02)
                 quiet=len(s.output);since=time.monotonic();limit=since+20
-                while time.monotonic()-since<.5 and time.monotonic()<limit:
+                while time.monotonic()-since<1.5 and time.monotonic()<limit:
                     s.pump(.02)
                     if len(s.output)!=quiet: quiet=len(s.output);since=time.monotonic()
                 assert time.monotonic()<limit,'intro never settled'
