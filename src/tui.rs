@@ -1092,9 +1092,18 @@ pub(crate) async fn drive<D: Dialog>(
 ) -> io::Result<D::Exit> {
     use crossterm::event::{self, Event};
     use crossterm::terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate};
+    use std::io::IsTerminal;
     let mut dirty = true;
     let mut tick = 0usize;
+    // Time spent drawing counts toward the tick, so heavy frames are not slowed further.
+    let mut clock = tokio::time::interval(std::time::Duration::from_millis(25));
+    clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // The terminal answers a cursor query once it has drawn everything before it. Waiting
+    // for that between full-rate frames makes a slow connection skip frames; otherwise they
+    // pile up in its buffers and play late. The query goes to stdout.
+    let mut answers = io::stdout().is_terminal();
     loop {
+        clock.tick().await;
         if cancelled() {
             return Ok(dialog.cancelled());
         }
@@ -1109,7 +1118,7 @@ pub(crate) async fn drive<D: Dialog>(
         let frame_ticks = dialog.frame_ticks();
         let due = frame_due(dirty, tick, frame_ticks);
         if due {
-            crossterm::queue!(io::stderr(), BeginSynchronizedUpdate)?;
+            crossterm::queue!(terminal.terminal.backend_mut(), BeginSynchronizedUpdate)?;
         }
         let drawn = draw_frame(
             &mut terminal.terminal,
@@ -1119,9 +1128,12 @@ pub(crate) async fn drive<D: Dialog>(
             |frame| dialog.render(frame),
         );
         if due {
-            crossterm::execute!(io::stderr(), EndSynchronizedUpdate)?;
+            crossterm::execute!(terminal.terminal.backend_mut(), EndSynchronizedUpdate)?;
         }
         drawn?;
+        if answers && frame_ticks == Some(1) {
+            answers = crossterm::cursor::position().is_ok();
+        }
         // Crossterm's /dev/tty backend skips reads with a zero timeout.
         while event::poll(std::time::Duration::from_millis(1))? {
             if cancelled() {
@@ -1146,7 +1158,6 @@ pub(crate) async fn drive<D: Dialog>(
             Progress::Exit(exit) => return Ok(exit),
         }
         tick = tick.wrapping_add(1);
-        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
     }
 }
 
@@ -1307,8 +1318,25 @@ impl Drop for SessionSignals {
     }
 }
 
+/// Collects a frame and sends it to stderr in one write: stderr is unbuffered, and over SSH
+/// every write can become its own packet. Dropping it discards what was not flushed, so half
+/// a frame never lands on the restored screen.
+#[derive(Default)]
+struct FrameWriter(Vec<u8>);
+impl io::Write for FrameWriter {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        let sent = io::Write::write_all(&mut io::stderr(), &self.0);
+        self.0.clear();
+        sent
+    }
+}
+
 pub(crate) struct TerminalSession {
-    terminal: ratatui::Terminal<ratatui::backend::CrosstermBackend<io::Stderr>>,
+    terminal: ratatui::Terminal<ratatui::backend::CrosstermBackend<FrameWriter>>,
 }
 static TERMINAL_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static PANIC_HOOK: std::sync::Once = std::sync::Once::new();
@@ -1347,7 +1375,9 @@ impl TerminalSession {
             Self::release();
             return Err(error);
         }
-        match ratatui::Terminal::new(ratatui::backend::CrosstermBackend::new(io::stderr())) {
+        match ratatui::Terminal::new(ratatui::backend::CrosstermBackend::new(
+            FrameWriter::default(),
+        )) {
             Ok(terminal) => Ok(Self { terminal }),
             Err(error) => {
                 Self::release();

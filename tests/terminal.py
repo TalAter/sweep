@@ -48,7 +48,9 @@ server=http.server.ThreadingHTTPServer(('127.0.0.1',0),Server)
 threading.Thread(target=server.serve_forever,daemon=True).start()
 URL=f'http://127.0.0.1:{server.server_port}'
 
+CURSOR_QUERY=b'\x1b[6n'
 class Session:
+    answering=True  # whether cursor queries get a reply, as from a terminal that keeps up
     def __init__(self,args=(),canned=None,config=None,extra_env=None,piped_stdin=False,redirect_stdout=False,ignored_signal=None,wizard=False,cache=None):
         Server.provider_requests=[];Server.models_once_served=0
         self.home=tempfile.TemporaryDirectory(prefix='sweep-pty-')
@@ -74,8 +76,11 @@ class Session:
         if hasattr(self,'process'): os.kill(self.process.pid,signal.SIGWINCH)
     def pump(self,timeout=.1):
         if select.select([self.master],[],[],timeout)[0]:
-            try: self.output+=os.read(self.master,65536)
-            except OSError: pass
+            try: data=os.read(self.master,65536)
+            except OSError: return
+            # Like a real terminal, report the cursor once the output before the query is read.
+            asked=self.output.count(CURSOR_QUERY);self.output+=data
+            for _ in range(self.output.count(CURSOR_QUERY)-asked if self.answering else 0): self.send('\x1b[1;1R')
     def visible(self,since=0):
         # Ratatui skips blank cells with cursor movements on unstyled screens.
         return re.sub(r'\s+','',re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]','',self.output[since:].decode(errors='replace')))
@@ -390,6 +395,19 @@ def wizard_intro():
                 s.send('\r');s.until('four icons');s.send('\x1b')
             assert s.finish(0)==[];s.assert_nothing_written()
         finally:s.close()
+def wizard_intro_waits_for_terminal():
+    """Frames never queue up behind a slow terminal: none is sent until the last is drawn."""
+    s=Wizard(extra_env={'SWEEP_NO_ANIMATION':''})
+    try:
+        s.until('sudo');s.answering=False
+        for _ in range(10): s.pump(.1)
+        frames=s.output.count(b'\x1b[?2026h')
+        for _ in range(5): s.pump(.1)
+        assert s.output.count(b'\x1b[?2026h')==frames,'frames sent to a terminal that is behind'
+        s.answering=True;s.send('\x1b[1;1R');s.until('Takes ~45 seconds')
+        assert s.output.count(b'\x1b[?2026h')>frames
+        s.send('\x1b');assert s.finish(0)==[];s.assert_nothing_written()
+    finally:s.close()
 def wizard_ctrl_c_on_providers():
     s=Wizard()
     try:
@@ -605,5 +623,5 @@ def wizard_stale_cache_fetch_failure():
     finally:s.close()
 
 
-for name,fn in [('approval shortcuts',approval_shortcuts),('wizard esc on welcome',wizard_esc_on_welcome),('wizard intro',wizard_intro),('wizard ctrl-c on providers',wizard_ctrl_c_on_providers),('wizard external SIGTERM',lambda:wizard_external_signal(signal.SIGTERM)),('wizard external SIGINT',lambda:wizard_external_signal(signal.SIGINT)),('wizard external SIGHUP',lambda:wizard_external_signal(signal.SIGHUP)),('wizard signal during appearance probe',wizard_signal_during_appearance_probe),('wizard signal during input flood',wizard_signal_during_input_flood),('wizard probe once and cached on completion',wizard_probe_once_and_cached_on_completion),('wizard masked key editing',wizard_masked_key_editing),('wizard validation reject',wizard_validation_reject),('wizard no claude row',wizard_no_claude_row),('wizard anthropic only',wizard_anthropic_only),('wizard default picker openai',wizard_default_picker_openai),('wizard configured direct',wizard_configured_direct),('wizard nothing checked',wizard_nothing_checked),('wizard claude code only needs no model list',wizard_claude_code_only_needs_no_model_list),('wizard fetched catalog published only on completion',wizard_fetched_catalog_published_only_on_completion),('wizard claude code alone skipped',wizard_claude_code_alone_skipped),('wizard anthropic plus claude code skipped',wizard_anthropic_plus_claude_code_skipped),('wizard provider absent from catalog',wizard_provider_absent_from_catalog),('wizard no cache fetch failure',wizard_no_cache_fetch_failure),('wizard stale cache fetch failure',wizard_stale_cache_fetch_failure),('spawn failure foreground restoration',spawn_failure_restores_foreground),('installer suspend and resume',suspend_resume_installer),('signal during finalization',signal_during_finalization),('nested handoff SIGINT',lambda:nested_signal_after_handoff(signal.SIGINT)),('nested handoff SIGTERM',lambda:nested_signal_after_handoff(signal.SIGTERM)),('nested handoff SIGHUP',lambda:nested_signal_after_handoff(signal.SIGHUP)),('nested keyboard interrupt',lambda:nested_signal_after_handoff(signal.SIGINT,True)),('handoff preserves ignored SIGTERM',ignored_signal_after_handoff),('handoff SIGINT',lambda:signal_after_handoff(signal.SIGINT)),('handoff SIGTERM',lambda:signal_after_handoff(signal.SIGTERM)),('handoff SIGHUP',lambda:signal_after_handoff(signal.SIGHUP)),('external SIGTERM',lambda:external_signal(signal.SIGTERM)),('external SIGINT',lambda:external_signal(signal.SIGINT)),('external SIGHUP',lambda:external_signal(signal.SIGHUP)),('piped stdin mode',piped_input_mode),('redirected stdout mode',redirected_output_mode),('analysis cancel',analysis_cancel),('controlling terminal handoff',terminal_handoff),('NO_COLOR terminal',no_color),('default cancel',cancel_default),('approve after redirect',approve),('cancel during fetch',loading_cancel),('cancel empty paste',paste_cancel),('paste retry and resize',paste_retry_resize),('danger confirmation',danger),('nerd font pill caps',nerd_font_caps),('manipulation confirmation',lambda:danger(True)),('manipulation after analysis failure',manipulation_after_analysis_failure),('fetch failure restoration',fetch_failure)]:run(name,fn)
+for name,fn in [('approval shortcuts',approval_shortcuts),('wizard esc on welcome',wizard_esc_on_welcome),('wizard intro',wizard_intro),('wizard intro waits for terminal',wizard_intro_waits_for_terminal),('wizard ctrl-c on providers',wizard_ctrl_c_on_providers),('wizard external SIGTERM',lambda:wizard_external_signal(signal.SIGTERM)),('wizard external SIGINT',lambda:wizard_external_signal(signal.SIGINT)),('wizard external SIGHUP',lambda:wizard_external_signal(signal.SIGHUP)),('wizard signal during appearance probe',wizard_signal_during_appearance_probe),('wizard signal during input flood',wizard_signal_during_input_flood),('wizard probe once and cached on completion',wizard_probe_once_and_cached_on_completion),('wizard masked key editing',wizard_masked_key_editing),('wizard validation reject',wizard_validation_reject),('wizard no claude row',wizard_no_claude_row),('wizard anthropic only',wizard_anthropic_only),('wizard default picker openai',wizard_default_picker_openai),('wizard configured direct',wizard_configured_direct),('wizard nothing checked',wizard_nothing_checked),('wizard claude code only needs no model list',wizard_claude_code_only_needs_no_model_list),('wizard fetched catalog published only on completion',wizard_fetched_catalog_published_only_on_completion),('wizard claude code alone skipped',wizard_claude_code_alone_skipped),('wizard anthropic plus claude code skipped',wizard_anthropic_plus_claude_code_skipped),('wizard provider absent from catalog',wizard_provider_absent_from_catalog),('wizard no cache fetch failure',wizard_no_cache_fetch_failure),('wizard stale cache fetch failure',wizard_stale_cache_fetch_failure),('spawn failure foreground restoration',spawn_failure_restores_foreground),('installer suspend and resume',suspend_resume_installer),('signal during finalization',signal_during_finalization),('nested handoff SIGINT',lambda:nested_signal_after_handoff(signal.SIGINT)),('nested handoff SIGTERM',lambda:nested_signal_after_handoff(signal.SIGTERM)),('nested handoff SIGHUP',lambda:nested_signal_after_handoff(signal.SIGHUP)),('nested keyboard interrupt',lambda:nested_signal_after_handoff(signal.SIGINT,True)),('handoff preserves ignored SIGTERM',ignored_signal_after_handoff),('handoff SIGINT',lambda:signal_after_handoff(signal.SIGINT)),('handoff SIGTERM',lambda:signal_after_handoff(signal.SIGTERM)),('handoff SIGHUP',lambda:signal_after_handoff(signal.SIGHUP)),('external SIGTERM',lambda:external_signal(signal.SIGTERM)),('external SIGINT',lambda:external_signal(signal.SIGINT)),('external SIGHUP',lambda:external_signal(signal.SIGHUP)),('piped stdin mode',piped_input_mode),('redirected stdout mode',redirected_output_mode),('analysis cancel',analysis_cancel),('controlling terminal handoff',terminal_handoff),('NO_COLOR terminal',no_color),('default cancel',cancel_default),('approve after redirect',approve),('cancel during fetch',loading_cancel),('cancel empty paste',paste_cancel),('paste retry and resize',paste_retry_resize),('danger confirmation',danger),('nerd font pill caps',nerd_font_caps),('manipulation confirmation',lambda:danger(True)),('manipulation after analysis failure',manipulation_after_analysis_failure),('fetch failure restoration',fetch_failure)]:run(name,fn)
 server.shutdown()
