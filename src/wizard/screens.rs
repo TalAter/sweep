@@ -1,5 +1,6 @@
 //! Setup-wizard state machine: pure key handling with no terminal, I/O, or network.
 use super::config_file::{ProviderEntry, WizardConfig};
+use super::intro;
 use super::providers::{Kind, Provider};
 use crate::models_dev::{ModelCatalog, ModelChoice};
 use crate::tui::{Appearance, LineEditor};
@@ -34,6 +35,9 @@ pub struct Wizard {
     pub(super) appearance: Appearance,
     pub(super) color_level: u8,
     pub(super) tick: usize,
+    /// Seconds into the welcome intro; `None` once it has settled, been skipped, or
+    /// was never started. The renderer ends it when the terminal has no room for it.
+    pub(super) intro: Cell<Option<f32>>,
     /// The user's answer; `false` until the nerd-fonts screen is answered.
     pub(super) nerd_fonts: bool,
     pub(super) available: Vec<&'static Provider>,
@@ -59,6 +63,7 @@ impl Wizard {
             appearance,
             color_level: 3,
             tick: 0,
+            intro: Cell::new(None),
             nerd_fonts: false,
             checked: vec![false; available.len()],
             available,
@@ -73,6 +78,12 @@ impl Wizard {
             pending_key: None,
             models: HashMap::new(),
         }
+    }
+    /// Moves a running intro to `elapsed` seconds. Its end is drawn once before it
+    /// settles, so the last frame on screen is the complete one.
+    pub(super) fn advance_intro(&mut self, elapsed: f32) {
+        let running = self.intro.get().filter(|shown| *shown < intro::END);
+        self.intro.set(running.map(|_| elapsed));
     }
     pub fn render(&self, frame: &mut ratatui::Frame<'_>) {
         super::render::render(self, frame);
@@ -95,6 +106,10 @@ impl Wizard {
             return Step::Cancel;
         }
         let esc = key.code == KeyCode::Esc;
+        // The first key only ends the intro: nobody can answer a screen they cannot see.
+        if self.intro.take().is_some() && !esc {
+            return Step::None;
+        }
         match self.screen {
             Screen::Welcome => match key.code {
                 KeyCode::Up | KeyCode::Down => self.scroll_text(key.code),
@@ -779,5 +794,31 @@ mod tests {
         release.kind = KeyEventKind::Release;
         assert_eq!(w.key(release), Step::None);
         assert_eq!(w.screen, Screen::Welcome);
+    }
+
+    #[test]
+    fn first_key_reveals_the_welcome_card_and_esc_still_cancels() {
+        let mut w = wizard(&["anthropic"]);
+        w.intro.set(Some(1.0));
+        assert_eq!(enter(&mut w), Step::None);
+        assert_eq!((w.screen, w.intro.get()), (Screen::Welcome, None));
+        enter(&mut w);
+        assert_eq!(w.screen, Screen::NerdFonts);
+
+        let mut w = wizard(&["anthropic"]);
+        w.intro.set(Some(1.0));
+        assert_eq!(press(&mut w, KeyCode::Esc), Step::Cancel);
+    }
+
+    #[test]
+    fn intro_shows_its_last_frame_before_it_stops() {
+        let mut w = wizard(&["anthropic"]);
+        w.advance_intro(1.0);
+        assert_eq!(w.intro.get(), None, "only a started intro advances");
+        w.intro.set(Some(0.0));
+        w.advance_intro(intro::END + 3.0);
+        assert!(w.intro.get().is_some());
+        w.advance_intro(intro::END + 3.1);
+        assert_eq!(w.intro.get(), None);
     }
 }

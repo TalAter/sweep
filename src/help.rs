@@ -67,15 +67,6 @@ fn lines() -> Vec<Line> {
     lines
 }
 
-fn enabled(name: &str) -> bool {
-    std::env::var(name).is_ok_and(|v| {
-        !matches!(
-            v.trim().to_ascii_lowercase().as_str(),
-            "" | "0" | "false" | "no" | "off"
-        )
-    })
-}
-
 fn fits(size: Option<(u16, u16)>, lines: &[Line]) -> bool {
     let Some((width, height)) = size else {
         return false;
@@ -199,13 +190,7 @@ async fn render(out: &mut impl Write, tty: bool, home: &std::path::Path) -> io::
         Appearance::Dark
     };
     let size = crossterm::terminal::size().ok();
-    let animate = tty
-        && level == 3
-        && !enabled("CI")
-        && !enabled("SWEEP_NO_ANIMATION")
-        && std::env::var_os("NO_COLOR").is_none()
-        && std::env::var("TERM").as_deref() != Ok("dumb")
-        && fits(size, &body);
+    let animate = tty && level == 3 && sweep::tui::animation_allowed() && fits(size, &body);
     let mut previous = logo(None, level, appearance);
     write_logo(out, &previous)?;
     write_body(out, &body, true, appearance)?;

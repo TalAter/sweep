@@ -104,3 +104,12 @@ the session's resolver before anything is written; the config is never written
 over a `config.jsonc` that appeared meanwhile. The same run reloads the file and
 reuses the wizard's terminal appearance probe. The models.dev and appearance
 caches are published only after the config.
+
+The welcome screen opens with a ray-traced curling shot (`src/wizard/intro`) that
+settles into the card. Each frame is a pure function of elapsed time, so slow
+terminals drop frames instead of lagging, and drawing stops once it settles. It
+needs 256 colors and room for the house beside the logo; otherwise, or under the
+same environment opt-outs as help, the finished card appears at once. Until the
+card is complete, Esc, Ctrl-C, and signals cancel and any other key only reveals it.
+Partly covered cells keep the terminal's own background, which is unknown. Review
+single frames with `cargo run --example preview welcome dark 100 30 2.5`.

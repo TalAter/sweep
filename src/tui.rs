@@ -776,7 +776,8 @@ mod tests {
             .collect::<String>()
     }
     fn draw(terminal: &mut Terminal<TestBackend>, ui: &Ui, dirty: &mut bool) {
-        draw_frame(terminal, dirty, ui.tick, ui.animating(), |f| ui.render(f)).unwrap();
+        let frame_ticks = ui.animating().then_some(SPINNER_TICKS);
+        draw_frame(terminal, dirty, ui.tick, frame_ticks, |f| ui.render(f)).unwrap();
     }
     #[test]
     fn idle_frames_are_skipped_but_changes_and_loading_animation_draw() {
@@ -1047,8 +1048,8 @@ pub(crate) enum Progress<E> {
 pub(crate) trait Dialog {
     type Exit;
     fn render(&self, frame: &mut Frame<'_>);
-    /// While true, idle frames still redraw every third tick for the spinner.
-    fn animating(&self) -> bool;
+    /// Redraw every this many ticks even without input; `None` while nothing moves.
+    fn frame_ticks(&self) -> Option<usize>;
     fn set_tick(&mut self, tick: usize);
     /// `Some` leaves the loop.
     fn key(&mut self, key: KeyEvent) -> Option<Self::Exit>;
@@ -1060,15 +1061,22 @@ pub(crate) trait Dialog {
     fn cancelled(&mut self) -> Self::Exit;
 }
 
-/// Draws when something changed or, while animating, every third tick.
+/// Ticks between spinner frames.
+pub(crate) const SPINNER_TICKS: usize = 3;
+
+fn frame_due(dirty: bool, tick: usize, frame_ticks: Option<usize>) -> bool {
+    dirty || frame_ticks.is_some_and(|every| tick.is_multiple_of(every))
+}
+
+/// Draws when something changed or an animation frame is due.
 fn draw_frame<B: ratatui::backend::Backend>(
     terminal: &mut ratatui::Terminal<B>,
     dirty: &mut bool,
     tick: usize,
-    animating: bool,
+    frame_ticks: Option<usize>,
     render: impl FnOnce(&mut Frame<'_>),
 ) -> Result<(), B::Error> {
-    if *dirty || (animating && tick.is_multiple_of(3)) {
+    if frame_due(*dirty, tick, frame_ticks) {
         terminal.draw(render)?;
         *dirty = false;
     }
@@ -1083,6 +1091,7 @@ pub(crate) async fn drive<D: Dialog>(
     cancelled: impl Fn() -> bool,
 ) -> io::Result<D::Exit> {
     use crossterm::event::{self, Event};
+    use crossterm::terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate};
     let mut dirty = true;
     let mut tick = 0usize;
     loop {
@@ -1095,13 +1104,24 @@ pub(crate) async fn drive<D: Dialog>(
             ));
         }
         dialog.set_tick(tick);
-        draw_frame(
+        // Synchronized output keeps large frames from tearing; terminals without it
+        // ignore the codes.
+        let frame_ticks = dialog.frame_ticks();
+        let due = frame_due(dirty, tick, frame_ticks);
+        if due {
+            crossterm::queue!(io::stderr(), BeginSynchronizedUpdate)?;
+        }
+        let drawn = draw_frame(
             &mut terminal.terminal,
             &mut dirty,
             tick,
-            dialog.animating(),
+            frame_ticks,
             |frame| dialog.render(frame),
-        )?;
+        );
+        if due {
+            crossterm::execute!(io::stderr(), EndSynchronizedUpdate)?;
+        }
+        drawn?;
         // Crossterm's /dev/tty backend skips reads with a zero timeout.
         while event::poll(std::time::Duration::from_millis(1))? {
             if cancelled() {
@@ -1150,8 +1170,8 @@ impl Dialog for SessionDialog<'_> {
     fn render(&self, frame: &mut Frame<'_>) {
         self.session.ui.render(frame);
     }
-    fn animating(&self) -> bool {
-        self.session.ui.animating()
+    fn frame_ticks(&self) -> Option<usize> {
+        self.session.ui.animating().then_some(SPINNER_TICKS)
     }
     fn set_tick(&mut self, tick: usize) {
         self.session.ui.tick = tick;
@@ -1825,6 +1845,22 @@ mod failure_tests {
         assert!(error.parsed.is_some());
         assert_eq!(error.to_string(), "terminal disconnected");
     }
+}
+
+/// False when the environment asks for a still terminal.
+pub fn animation_allowed() -> bool {
+    let enabled = |name: &str| {
+        std::env::var(name).is_ok_and(|v| {
+            !matches!(
+                v.trim().to_ascii_lowercase().as_str(),
+                "" | "0" | "false" | "no" | "off"
+            )
+        })
+    };
+    !enabled("CI")
+        && !enabled("SWEEP_NO_ANIMATION")
+        && std::env::var_os("NO_COLOR").is_none()
+        && std::env::var("TERM").as_deref() != Ok("dumb")
 }
 
 pub fn color_level(is_tty: bool) -> u8 {

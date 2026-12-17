@@ -61,7 +61,7 @@ class Session:
         self.initial=termios.tcgetattr(self.slave)
         self.resize(100,32)
         env={k:v for k,v in os.environ.items() if k not in ('SWEEP_CONFIG','SWEEP_TEST_RESPONSES','NO_COLOR','FORCE_COLOR')}
-        env.update(SWEEP_HOME=self.home.name,SWEEP_THEME='dark',TERM='xterm-256color',COLORTERM='truecolor')
+        env.update(SWEEP_HOME=self.home.name,SWEEP_THEME='dark',SWEEP_NO_ANIMATION='1',CI='',TERM='xterm-256color',COLORTERM='truecolor')
         if canned is not None: env['SWEEP_TEST_RESPONSES']=json.dumps(canned)
         if config is not None: env['SWEEP_CONFIG']=json.dumps(config)
         env.update(extra_env or {})
@@ -365,6 +365,30 @@ def wizard_esc_on_welcome():
     try:
         s.until('Takes ~45 seconds');s.send('\x1b');assert s.finish(0)==[];s.assert_nothing_written()
     finally:s.close()
+def wizard_intro():
+    """The intro plays with animation allowed; a key reveals the card without answering it,
+    Esc or a signal cancels mid-shot, and left alone it settles and stops drawing."""
+    for end in ('key','esc','signal','settle'):
+        s=Wizard(extra_env={'SWEEP_NO_ANIMATION':''})
+        try:
+            until=time.monotonic()+1
+            while time.monotonic()<until: s.pump(.02)
+            assert len(s.output)>20_000 and '45seconds' not in s.visible(),len(s.output)
+            if end=='key':
+                s.send('\r');s.until('Takes ~45 seconds');assert 'fouricons' not in s.visible()
+                s.to_providers();s.send('\x1b')
+            elif end=='esc': s.send('\x1b')
+            elif end=='signal': os.kill(s.pid(),signal.SIGTERM)
+            else:
+                # Frost covers letters as the card is swept in, so wait for silence instead.
+                quiet=len(s.output);since=time.monotonic();limit=since+20
+                while time.monotonic()-since<.5 and time.monotonic()<limit:
+                    s.pump(.02)
+                    if len(s.output)!=quiet: quiet=len(s.output);since=time.monotonic()
+                assert time.monotonic()<limit,'intro never settled'
+                s.send('\r');s.until('four icons');s.send('\x1b')
+            assert s.finish(0)==[];s.assert_nothing_written()
+        finally:s.close()
 def wizard_ctrl_c_on_providers():
     s=Wizard()
     try:
@@ -580,5 +604,5 @@ def wizard_stale_cache_fetch_failure():
     finally:s.close()
 
 
-for name,fn in [('approval shortcuts',approval_shortcuts),('wizard esc on welcome',wizard_esc_on_welcome),('wizard ctrl-c on providers',wizard_ctrl_c_on_providers),('wizard external SIGTERM',lambda:wizard_external_signal(signal.SIGTERM)),('wizard external SIGINT',lambda:wizard_external_signal(signal.SIGINT)),('wizard external SIGHUP',lambda:wizard_external_signal(signal.SIGHUP)),('wizard signal during appearance probe',wizard_signal_during_appearance_probe),('wizard signal during input flood',wizard_signal_during_input_flood),('wizard probe once and cached on completion',wizard_probe_once_and_cached_on_completion),('wizard masked key editing',wizard_masked_key_editing),('wizard validation reject',wizard_validation_reject),('wizard no claude row',wizard_no_claude_row),('wizard anthropic only',wizard_anthropic_only),('wizard default picker openai',wizard_default_picker_openai),('wizard configured direct',wizard_configured_direct),('wizard nothing checked',wizard_nothing_checked),('wizard claude code only needs no model list',wizard_claude_code_only_needs_no_model_list),('wizard fetched catalog published only on completion',wizard_fetched_catalog_published_only_on_completion),('wizard claude code alone skipped',wizard_claude_code_alone_skipped),('wizard anthropic plus claude code skipped',wizard_anthropic_plus_claude_code_skipped),('wizard provider absent from catalog',wizard_provider_absent_from_catalog),('wizard no cache fetch failure',wizard_no_cache_fetch_failure),('wizard stale cache fetch failure',wizard_stale_cache_fetch_failure),('spawn failure foreground restoration',spawn_failure_restores_foreground),('installer suspend and resume',suspend_resume_installer),('signal during finalization',signal_during_finalization),('nested handoff SIGINT',lambda:nested_signal_after_handoff(signal.SIGINT)),('nested handoff SIGTERM',lambda:nested_signal_after_handoff(signal.SIGTERM)),('nested handoff SIGHUP',lambda:nested_signal_after_handoff(signal.SIGHUP)),('nested keyboard interrupt',lambda:nested_signal_after_handoff(signal.SIGINT,True)),('handoff preserves ignored SIGTERM',ignored_signal_after_handoff),('handoff SIGINT',lambda:signal_after_handoff(signal.SIGINT)),('handoff SIGTERM',lambda:signal_after_handoff(signal.SIGTERM)),('handoff SIGHUP',lambda:signal_after_handoff(signal.SIGHUP)),('external SIGTERM',lambda:external_signal(signal.SIGTERM)),('external SIGINT',lambda:external_signal(signal.SIGINT)),('external SIGHUP',lambda:external_signal(signal.SIGHUP)),('piped stdin mode',piped_input_mode),('redirected stdout mode',redirected_output_mode),('analysis cancel',analysis_cancel),('controlling terminal handoff',terminal_handoff),('NO_COLOR terminal',no_color),('default cancel',cancel_default),('approve after redirect',approve),('cancel during fetch',loading_cancel),('cancel empty paste',paste_cancel),('paste retry and resize',paste_retry_resize),('danger confirmation',danger),('nerd font pill caps',nerd_font_caps),('manipulation confirmation',lambda:danger(True)),('manipulation after analysis failure',manipulation_after_analysis_failure),('fetch failure restoration',fetch_failure)]:run(name,fn)
+for name,fn in [('approval shortcuts',approval_shortcuts),('wizard esc on welcome',wizard_esc_on_welcome),('wizard intro',wizard_intro),('wizard ctrl-c on providers',wizard_ctrl_c_on_providers),('wizard external SIGTERM',lambda:wizard_external_signal(signal.SIGTERM)),('wizard external SIGINT',lambda:wizard_external_signal(signal.SIGINT)),('wizard external SIGHUP',lambda:wizard_external_signal(signal.SIGHUP)),('wizard signal during appearance probe',wizard_signal_during_appearance_probe),('wizard signal during input flood',wizard_signal_during_input_flood),('wizard probe once and cached on completion',wizard_probe_once_and_cached_on_completion),('wizard masked key editing',wizard_masked_key_editing),('wizard validation reject',wizard_validation_reject),('wizard no claude row',wizard_no_claude_row),('wizard anthropic only',wizard_anthropic_only),('wizard default picker openai',wizard_default_picker_openai),('wizard configured direct',wizard_configured_direct),('wizard nothing checked',wizard_nothing_checked),('wizard claude code only needs no model list',wizard_claude_code_only_needs_no_model_list),('wizard fetched catalog published only on completion',wizard_fetched_catalog_published_only_on_completion),('wizard claude code alone skipped',wizard_claude_code_alone_skipped),('wizard anthropic plus claude code skipped',wizard_anthropic_plus_claude_code_skipped),('wizard provider absent from catalog',wizard_provider_absent_from_catalog),('wizard no cache fetch failure',wizard_no_cache_fetch_failure),('wizard stale cache fetch failure',wizard_stale_cache_fetch_failure),('spawn failure foreground restoration',spawn_failure_restores_foreground),('installer suspend and resume',suspend_resume_installer),('signal during finalization',signal_during_finalization),('nested handoff SIGINT',lambda:nested_signal_after_handoff(signal.SIGINT)),('nested handoff SIGTERM',lambda:nested_signal_after_handoff(signal.SIGTERM)),('nested handoff SIGHUP',lambda:nested_signal_after_handoff(signal.SIGHUP)),('nested keyboard interrupt',lambda:nested_signal_after_handoff(signal.SIGINT,True)),('handoff preserves ignored SIGTERM',ignored_signal_after_handoff),('handoff SIGINT',lambda:signal_after_handoff(signal.SIGINT)),('handoff SIGTERM',lambda:signal_after_handoff(signal.SIGTERM)),('handoff SIGHUP',lambda:signal_after_handoff(signal.SIGHUP)),('external SIGTERM',lambda:external_signal(signal.SIGTERM)),('external SIGINT',lambda:external_signal(signal.SIGINT)),('external SIGHUP',lambda:external_signal(signal.SIGHUP)),('piped stdin mode',piped_input_mode),('redirected stdout mode',redirected_output_mode),('analysis cancel',analysis_cancel),('controlling terminal handoff',terminal_handoff),('NO_COLOR terminal',no_color),('default cancel',cancel_default),('approve after redirect',approve),('cancel during fetch',loading_cancel),('cancel empty paste',paste_cancel),('paste retry and resize',paste_retry_resize),('danger confirmation',danger),('nerd font pill caps',nerd_font_caps),('manipulation confirmation',lambda:danger(True)),('manipulation after analysis failure',manipulation_after_analysis_failure),('fetch failure restoration',fetch_failure)]:run(name,fn)
 server.shutdown()

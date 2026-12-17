@@ -1,5 +1,6 @@
 //! First-run setup wizard: writes `config.jsonc` and its schema before a session starts.
 mod config_file;
+mod intro;
 mod providers;
 mod render;
 mod screens;
@@ -69,17 +70,24 @@ struct WizardDialog {
     home: std::path::PathBuf,
     url: String,
     loading: Option<Loading>,
+    /// When the first frame was drawn; the welcome intro plays against this clock.
+    started: Option<std::time::Instant>,
 }
 impl Dialog for WizardDialog {
     type Exit = Exit;
     fn render(&self, frame: &mut ratatui::Frame<'_>) {
         self.wizard.render(frame);
     }
-    fn animating(&self) -> bool {
-        self.wizard.screen == Screen::Loading
+    fn frame_ticks(&self) -> Option<usize> {
+        if self.wizard.intro.get().is_some() {
+            return Some(1);
+        }
+        (self.wizard.screen == Screen::Loading).then_some(tui::SPINNER_TICKS)
     }
     fn set_tick(&mut self, tick: usize) {
         self.wizard.tick = tick;
+        let started = *self.started.get_or_insert_with(std::time::Instant::now);
+        self.wizard.advance_intro(started.elapsed().as_secs_f32());
     }
     fn key(&mut self, key: crossterm::event::KeyEvent) -> Option<Exit> {
         match self.wizard.key(key) {
@@ -124,6 +132,20 @@ impl Dialog for WizardDialog {
     }
 }
 
+/// Draws the welcome screen `elapsed` seconds into its intro (`None`: settled), for
+/// visual review without a terminal.
+pub fn preview_welcome(
+    frame: &mut ratatui::Frame<'_>,
+    appearance: Appearance,
+    color_level: u8,
+    elapsed: Option<f32>,
+) {
+    let mut wizard = Wizard::new(appearance, Vec::new());
+    wizard.color_level = color_level;
+    wizard.intro.set(elapsed);
+    wizard.render(frame);
+}
+
 /// Drives the wizard on the alternate screen. Cancellation (a key or a signal, even
 /// one arriving while the last answer is queued) restores the terminal and writes
 /// nothing: no config, schema, appearance cache, or models.dev cache. A model-list
@@ -137,11 +159,15 @@ pub async fn run(home: &Path, env: &HashMap<String, String>) -> anyhow::Result<O
     let appearance = tui::detect_appearance(home);
     let mut wizard = Wizard::new(appearance.appearance, providers::available(env));
     wizard.color_level = tui::color_level(std::io::stderr().is_terminal());
+    if wizard.color_level >= 2 && tui::animation_allowed() {
+        wizard.intro.set(Some(0.0));
+    }
     let mut dialog = WizardDialog {
         wizard,
         home: home.to_path_buf(),
         url: catalog_url(env),
         loading: None,
+        started: None,
     };
     let mut terminal = tui::TerminalSession::open()?;
     let exit = tui::drive(&mut dialog, &mut terminal, || signals.received()).await?;

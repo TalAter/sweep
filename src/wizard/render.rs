@@ -1,5 +1,6 @@
 //! Draws the setup wizard's current screen into a ratatui frame, reusing the
 //! session card chrome (border gradient, action-bar colors, color degradation).
+use super::intro::{self, Place};
 use super::providers::{self, Kind, Provider};
 use super::screens::{Screen, Wizard};
 use crate::tui::{self, Appearance, Palette, SPINNER};
@@ -44,7 +45,7 @@ pub(super) fn wizard_palette(appearance: Appearance) -> WizardPalette {
             success: rgb(0x78e6a0),
             focus_bg: rgb(0x1a2a4d),
             header: rgb(0x3c3c64),
-            logo: (rgb(0xb3b3b3), rgb(0xffffff)),
+            logo: (rgb(0xd2f5ff), rgb(0x55a5eb)),
             gold,
         },
         Appearance::Light => WizardPalette {
@@ -56,7 +57,7 @@ pub(super) fn wizard_palette(appearance: Appearance) -> WizardPalette {
             success: rgb(0x0f7d37),
             focus_bg: rgb(0xd2dcf5),
             header: rgb(0xaaaac3),
-            logo: (rgb(0xa079bf), rgb(0x4f5e85)),
+            logo: (rgb(0x2382af), rgb(0x1e418f)),
             gold,
         },
     }
@@ -74,6 +75,10 @@ const NERD_SAMPLE: &str = "\u{F08D9}  \u{F1D0}  \u{EDD6}  \u{F1D1}";
 const DISCLAIMER_HEAD: &str = "Sweep will route your queries through the ";
 const DISCLAIMER_TAIL: &str = " CLI instead of calling the Anthropic API directly. This is slower, and your prompts flow through Claude Code under its own terms — bring your own subscription and credentials.";
 const MAX_CARD_WIDTH: u16 = 74;
+const LOGO_WIDTH: u16 = 41;
+/// Columns the house gets beside the welcome copy when the terminal is wide enough.
+const ART_WIDTH: u16 = 36;
+const ART_MIN_HEIGHT: u16 = 24;
 
 /// Everything the card needs besides its border: body lines, the action bar, and
 /// which body line (if any) carries the cursor or the key editor.
@@ -97,6 +102,7 @@ impl Content {
 pub(super) fn render(w: &Wizard, frame: &mut Frame<'_>) {
     let area = frame.area();
     if area.width < 10 || area.height < 4 {
+        w.intro.set(None);
         return;
     }
     let Palette {
@@ -106,10 +112,18 @@ pub(super) fn render(w: &Wizard, frame: &mut Frame<'_>) {
         ..
     } = tui::palette(w.appearance);
     let wp = wizard_palette(w.appearance);
-    let width = MAX_CARD_WIDTH.min(area.width - 4);
+    let welcome = w.screen == Screen::Welcome;
+    let wide = welcome
+        && w.color_level >= 2
+        && area.width >= MAX_CARD_WIDTH + ART_WIDTH + 4
+        && area.height >= ART_MIN_HEIGHT;
+    let art_width = if wide { ART_WIDTH } else { 0 };
+    let width = (MAX_CARD_WIDTH + art_width).min(area.width - 4);
     let content_width = width - 4;
     let mut content = content(w, content_width, &wp);
-    let body_width = content_width.saturating_sub(content.indent).max(1);
+    let body_width = content_width
+        .saturating_sub(content.indent + art_width)
+        .max(1);
     // Scrolling and the editor row work in wrapped visual rows, not logical lines;
     // `first_row[i]` is the visual row where logical line `i` starts.
     let mut first_row = Vec::with_capacity(content.lines.len() + 1);
@@ -214,6 +228,37 @@ pub(super) fn render(w: &Wizard, frame: &mut Frame<'_>) {
             Paragraph::new(action_bar(&content.actions, w.appearance, supporting)),
             Rect::new(inner.x + 3, action_y, content_width.saturating_sub(3), 1),
         );
+    }
+    // Below 256 colors the house is unreadable, and it must never crowd out text.
+    let logo_right = body_area.x + LOGO_WIDTH;
+    let place = if !welcome || w.color_level < 2 || max_scroll > 0 {
+        None
+    } else if wide {
+        let radius = f32::from(body_height) / 2.0;
+        Some(Place {
+            x: f32::from(body_area.right()) + f32::from(ART_WIDTH) / 2.0 - 1.0,
+            y: f32::from(inner.y) + radius,
+            radius: radius.min(f32::from(ART_WIDTH) / 4.0 - 1.0),
+        })
+    } else if inner.right() >= logo_right + 20 {
+        Some(Place {
+            x: f32::from(logo_right + inner.right()) / 2.0,
+            y: f32::from(inner.y) + 4.0,
+            radius: 4.0,
+        })
+    } else {
+        None
+    };
+    match place {
+        Some(place) => intro::draw(
+            frame.buffer_mut(),
+            area,
+            place,
+            w.intro.get(),
+            w.appearance,
+            w.color_level,
+        ),
+        None => w.intro.set(None),
     }
     tui::apply_color_level(frame.buffer_mut(), w.color_level, wp.focus_bg);
 }
@@ -829,6 +874,33 @@ mod tests {
         let green = Color::Rgb(0x78, 0xe6, 0xa0);
         assert!(cells_with(&buf, "~45 seconds.").iter().all(|c| *c == green));
         assert!(cells_with(&buf, "Takes").iter().all(|c| *c != green));
+    }
+
+    #[test]
+    fn intro_hides_the_card_then_settles_into_it() {
+        for (width, height) in [(80, 24), (120, 32)] {
+            for appearance in [Appearance::Dark, Appearance::Light] {
+                let mut w = Wizard::new(appearance, Vec::new());
+                w.color_level = 2;
+                let settled = buffer(&w, width, height);
+                assert!(text(&settled).contains("◷ Takes ~45 seconds."));
+                w.intro.set(Some(2.0));
+                assert!(!screen(&w, width, height).contains("Takes"));
+                w.intro.set(Some(intro::END));
+                assert_eq!(buffer(&w, width, height), settled);
+            }
+        }
+    }
+
+    #[test]
+    fn intro_gives_way_where_the_house_does_not_fit() {
+        for (width, height) in [(60, 24), (80, 14), (9, 3)] {
+            let w = all();
+            let settled = buffer(&w, width, height);
+            w.intro.set(Some(2.0));
+            assert_eq!(buffer(&w, width, height), settled, "{width}x{height}");
+            assert_eq!(w.intro.get(), None, "{width}x{height}");
+        }
     }
 
     #[test]

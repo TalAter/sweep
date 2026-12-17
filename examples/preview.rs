@@ -9,6 +9,16 @@ use sweep::tui::{Appearance, InsightKind, InsightView, Phase, Ui};
 fn color(value: Color) -> Option<String> {
     match value {
         Color::Rgb(r, g, b) => Some(format!("#{r:02x}{g:02x}{b:02x}")),
+        Color::Indexed(i @ 16..=231) => {
+            let level = |v: u8| [0, 95, 135, 175, 215, 255][v as usize];
+            let i = i - 16;
+            let (r, g, b) = (level(i / 36), level(i / 6 % 6), level(i % 6));
+            Some(format!("#{r:02x}{g:02x}{b:02x}"))
+        }
+        Color::Indexed(i @ 232..) => {
+            let v = 8 + (i - 232) * 10;
+            Some(format!("#{v:02x}{v:02x}{v:02x}"))
+        }
         Color::Black => Some("#000000".into()),
         _ => None,
     }
@@ -23,6 +33,16 @@ fn main() {
     };
     let width = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(90);
     let height = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(28);
+    if state == "welcome" {
+        // An optional sixth argument freezes the intro that many seconds in.
+        let elapsed = args.get(5).and_then(|s| s.parse().ok());
+        let level = args.get(6).and_then(|s| s.parse().ok()).unwrap_or(3);
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal
+            .draw(|f| sweep::wizard::preview_welcome(f, appearance, level, elapsed))
+            .unwrap();
+        return print(&terminal, state, appearance);
+    }
     let phase = match state {
         "paste" => Phase::Paste { error: None },
         "loading" => Phase::Loading {
@@ -69,6 +89,13 @@ fn main() {
     let ui = Ui::new(phase, appearance, false);
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     terminal.draw(|frame| ui.render(frame)).unwrap();
+    print(&terminal, state, appearance);
+}
+fn print(terminal: &Terminal<TestBackend>, state: &str, appearance: Appearance) {
+    let (width, height) = (
+        terminal.backend().buffer().area.width,
+        terminal.backend().buffer().area.height,
+    );
     let cells:Vec<_>=terminal.backend().buffer().content.iter().map(|c|json!({"text":c.symbol(),"fg":color(c.fg),"bg":color(c.bg),"bold":c.modifier.contains(Modifier::BOLD)})).collect();
     println!(
         "{}",
