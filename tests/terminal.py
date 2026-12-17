@@ -398,11 +398,13 @@ def wizard_intro():
 def wizard_intro_waits_for_terminal():
     """Frames never queue up behind a slow terminal: none is sent until the last is drawn."""
     s=Wizard(extra_env={'SWEEP_NO_ANIMATION':''})
+    def pump_for(seconds):
+        end=time.monotonic()+seconds
+        while time.monotonic()<end: s.pump(.02)
     try:
-        s.until('sudo');s.answering=False
-        for _ in range(10): s.pump(.1)
+        s.until('sudo');s.answering=False;pump_for(.8)
         frames=s.output.count(b'\x1b[?2026h')
-        for _ in range(5): s.pump(.1)
+        pump_for(.7)
         assert s.output.count(b'\x1b[?2026h')==frames,'frames sent to a terminal that is behind'
         s.answering=True;s.send('\x1b[1;1R');s.until('Takes ~45 seconds')
         assert s.output.count(b'\x1b[?2026h')>frames
