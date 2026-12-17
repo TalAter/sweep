@@ -116,5 +116,7 @@ signals cancel and any other key only reveals it.
 Between frames the terminal must answer a cursor query, so a slow SSH link skips
 frames instead of queueing them; colors and fades move in coarse steps to keep
 each frame small.
-Partly covered cells keep the terminal's own background, which is unknown. Review
+Many fonts draw block characters shorter than the line, so solid areas are painted
+as cell background and the resting house has one color per cell. Partly covered
+cells keep the terminal's own background, which is unknown. Review
 single frames with `cargo run --example preview welcome dark 100 30 2.5`.

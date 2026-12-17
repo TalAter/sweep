@@ -37,6 +37,9 @@ pub(super) struct Glyph {
     pub ch: char,
     pub fg: Color,
     pub bg: Color,
+    /// Swaps the colors when drawn, which is the only way to paint the terminal's own
+    /// background over a filled cell.
+    pub reversed: bool,
 }
 
 /// Pixels carry a color and a coverage: 1 is solid, 0 leaves the terminal's own
@@ -75,6 +78,23 @@ impl Canvas {
             .filter_map(|(c, a)| (a >= 1.0).then_some(c))
             .collect();
         (solid.len() >= 4).then(|| mean(solid.into_iter()))
+    }
+    /// Gives every filled cell one color, that of most of its pixels.
+    pub fn flatten(&mut self) {
+        for (row, col) in
+            (0..self.height / 4).flat_map(|r| (0..self.width / 2).map(move |c| (r, c)))
+        {
+            let at: [usize; 8] =
+                std::array::from_fn(|i| (row * 4 + i / 2) * self.width + col * 2 + i % 2);
+            let pixels = at.map(|i| self.pixels[i]);
+            if pixels.iter().all(|p| p.1 >= 1.0) {
+                let (light, dark, mask) = split(&pixels.map(|p| p.0));
+                let most = if mask.count_ones() >= 4 { light } else { dark };
+                for i in at {
+                    self.pixels[i].0 = most;
+                }
+            }
+        }
     }
     /// The cell at a column and row, or `None` when nothing covers it.
     pub fn glyph(&self, col: u16, row: u16) -> Option<Glyph> {
@@ -122,6 +142,7 @@ fn full(pixels: &[Rgb; 8]) -> Glyph {
             ch: ' ',
             fg: Color::Reset,
             bg: color(mix(light, dark, 0.5)),
+            reversed: false,
         };
     }
     let (ch, light, dark) = match block(mask) {
@@ -134,10 +155,18 @@ fn full(pixels: &[Rgb; 8]) -> Glyph {
         }
         None => (braille(mask), light, dark),
     };
+    // Many fonts draw blocks shorter than the line. The background shows in the gap, so it
+    // takes the color that meets the neighboring lines.
+    let quarters = QUADRANTS.iter().position(|&c| c == ch);
+    let (ch, light, dark) = match quarters {
+        Some(q) if q.count_ones() > 2 => (QUADRANTS[15 - q], dark, light),
+        _ => (ch, light, dark),
+    };
     Glyph {
         ch,
         fg: color(light),
         bg: color(dark),
+        reversed: false,
     }
 }
 
@@ -148,6 +177,7 @@ fn partial(pixels: &[(Rgb, Coverage); 8]) -> Option<Glyph> {
     if mask == 0 {
         return None;
     }
+    let fg = color(mean(pixels.iter().filter(|p| lit(p.1)).map(|p| p.0)));
     // Haze stays dots; only solid shapes get block edges.
     let haze = pixels.iter().any(|p| p.1 == Coverage::Dot);
     let ch = match block(mask) {
@@ -160,10 +190,15 @@ fn partial(pixels: &[(Rgb, Coverage); 8]) -> Option<Glyph> {
         }
         _ => braille(mask),
     };
+    // Fonts often draw blocks shorter than the line, so a mostly filled cell is filled by
+    // its background and the empty part is the glyph.
+    let filled = QUADRANTS.iter().position(|&c| c == ch);
+    let filled = filled.filter(|q| q.count_ones() > 2);
     Some(Glyph {
-        ch,
-        fg: color(mean(pixels.iter().filter(|p| lit(p.1)).map(|p| p.0))),
+        ch: filled.map_or(ch, |q| QUADRANTS[15 - q]),
+        fg,
         bg: Color::Reset,
+        reversed: filled.is_some(),
     })
 }
 
@@ -259,8 +294,13 @@ mod tests {
             ch: '▄',
             fg: Color::Rgb(255, 255, 255),
             bg: Color::Reset,
+            reversed: false,
         };
         assert_eq!(half.glyph(0, 0), Some(expected));
+        // Mostly filled: the background fills the line's full height, the hole is the glyph.
+        let most = canvas([none, white, none, white, white, white, white, white]);
+        let glyph = most.glyph(0, 0).unwrap();
+        assert_eq!((glyph.ch, glyph.reversed), ('▘', true));
     }
 
     #[test]

@@ -96,7 +96,7 @@ fn print(terminal: &Terminal<TestBackend>, state: &str, appearance: Appearance) 
         terminal.backend().buffer().area.width,
         terminal.backend().buffer().area.height,
     );
-    let cells:Vec<_>=terminal.backend().buffer().content.iter().map(|c|json!({"text":c.symbol(),"fg":color(c.fg),"bg":color(c.bg),"bold":c.modifier.contains(Modifier::BOLD)})).collect();
+    let cells:Vec<_>=terminal.backend().buffer().content.iter().map(|c|json!({"text":c.symbol(),"fg":color(c.fg),"bg":color(c.bg),"reversed":c.modifier.contains(Modifier::REVERSED),"bold":c.modifier.contains(Modifier::BOLD)})).collect();
     println!(
         "{}",
         json!({"width":width,"height":height,"state":state,"appearance":if appearance==Appearance::Light{"light"}else{"dark"},"cells":cells})

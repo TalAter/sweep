@@ -202,6 +202,7 @@ fn compose(
             } else if let Some(glyph) = canvas.glyph(col, row) {
                 cell.reset();
                 cell.set_char(glyph.ch).set_fg(glyph.fg).set_bg(glyph.bg);
+                cell.modifier.set(Modifier::REVERSED, glyph.reversed);
             } else if !uncovered(i) {
                 cell.reset();
             } else {

@@ -266,7 +266,21 @@ pub(super) fn render(w: &Wizard, frame: &mut Frame<'_>) {
         ),
         None => w.intro.set(None),
     }
+    if w.color_level > 0 {
+        fill_blocks(frame.buffer_mut());
+    }
     tui::apply_color_level(frame.buffer_mut(), w.color_level, wp.focus_bg);
+}
+
+/// Paints full blocks as background: many fonts draw them shorter than the line, which
+/// leaves gaps between rows.
+fn fill_blocks(buf: &mut Buffer) {
+    for cell in &mut buf.content {
+        if cell.symbol() == "█" && cell.bg == Color::Reset {
+            cell.bg = cell.fg;
+            cell.set_char(' ');
+        }
+    }
 }
 
 fn truncate(text: &str, max: usize) -> String {
@@ -869,7 +883,20 @@ mod tests {
         let w = all();
         let buf = buffer(&w, 80, 24);
         let s = text(&buf);
-        assert!(s.contains("███████╗██╗    ██╗███████╗███████╗██████╗"));
+        // Solid strokes are background, so no font leaves gaps in them; without color
+        // they stay visible as block characters.
+        assert!(!s.contains('█'));
+        let (col, row) = buf
+            .area
+            .positions()
+            .find(|p| buf[*p].symbol() == "╗")
+            .map(|p| (p.x, p.y))
+            .unwrap();
+        assert!((1..=7).all(|n| buf[(col - n, row)].bg != Color::Reset));
+        let mut plain = all();
+        plain.color_level = 0;
+        let logo = "███████╗██╗    ██╗███████╗███████╗██████╗";
+        assert!(screen(&plain, 80, 24).contains(logo));
         assert!(s.contains("brew for the things you cannot brew."));
         assert!(s.contains("◷ Takes ~45 seconds."));
         assert!(s.contains("⏎ to continue │ Esc to cancel"));
