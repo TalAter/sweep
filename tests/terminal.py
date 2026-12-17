@@ -371,16 +371,14 @@ def wizard_intro():
     for end in ('key','esc','signal','settle'):
         s=Wizard(extra_env={'SWEEP_NO_ANIMATION':''})
         try:
-            until=time.monotonic()+1
-            while time.monotonic()<until: s.pump(.02)
-            assert len(s.output)>20_000 and '45seconds' not in s.visible(),len(s.output)
+            s.until('sudo');assert '45seconds' not in s.visible()
             if end=='key':
                 s.send('\r');s.until('Takes ~45 seconds');assert 'fouricons' not in s.visible()
                 s.to_providers();s.send('\x1b')
             elif end=='esc': s.send('\x1b')
             elif end=='signal': os.kill(s.pid(),signal.SIGTERM)
             else:
-                # Silence means settled only once the 6.7s shot is over: one frame of a debug
+                # Silence means settled only once the 5.75s intro is over: one frame of a debug
                 # build can take most of a second on a busy machine.
                 shot=time.monotonic()+7
                 while time.monotonic()<shot: s.pump(.02)

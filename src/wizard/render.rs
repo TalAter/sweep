@@ -231,6 +231,10 @@ pub(super) fn render(w: &Wizard, frame: &mut Frame<'_>) {
     }
     // Below 256 colors the house is unreadable, and it must never crowd out text.
     let logo_right = body_area.x + LOGO_WIDTH;
+    let logo = (
+        f32::from(body_area.x) + f32::from(LOGO_WIDTH) / 2.0,
+        f32::from(body_area.y) + LOGO.len() as f32 / 2.0,
+    );
     let place = if !welcome || w.color_level < 2 || max_scroll > 0 {
         None
     } else if wide {
@@ -239,12 +243,14 @@ pub(super) fn render(w: &Wizard, frame: &mut Frame<'_>) {
             x: f32::from(body_area.right()) + f32::from(ART_WIDTH) / 2.0 - 1.0,
             y: f32::from(inner.y) + radius,
             radius: radius.min(f32::from(ART_WIDTH) / 4.0 - 1.0),
+            logo,
         })
     } else if inner.right() >= logo_right + 20 {
         Some(Place {
             x: f32::from(logo_right + inner.right()) / 2.0,
             y: f32::from(inner.y) + 4.0,
             radius: 4.0,
+            logo,
         })
     } else {
         None
@@ -884,7 +890,7 @@ mod tests {
                 w.color_level = 2;
                 let settled = buffer(&w, width, height);
                 assert!(text(&settled).contains("◷ Takes ~45 seconds."));
-                w.intro.set(Some(2.0));
+                w.intro.set(Some(1.5));
                 assert!(!screen(&w, width, height).contains("Takes"));
                 w.intro.set(Some(intro::END));
                 assert_eq!(buffer(&w, width, height), settled);

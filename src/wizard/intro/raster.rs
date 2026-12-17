@@ -7,10 +7,13 @@ pub(super) type Rgb = [f32; 3];
 pub(super) fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
     std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
 }
+pub(super) fn scale(a: Rgb, k: f32) -> Rgb {
+    a.map(|v| v * k)
+}
 pub(super) fn hex(v: u32) -> Rgb {
     [v >> 16, v >> 8, v].map(|c| (c & 255) as f32 / 255.0)
 }
-fn color(c: Rgb) -> Color {
+pub(super) fn color(c: Rgb) -> Color {
     let [r, g, b] = c.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
     Color::Rgb(r, g, b)
 }
@@ -52,6 +55,26 @@ impl Canvas {
             height,
             pixels: vec![([0.0; 3], 0.0); width * height],
         }
+    }
+    /// Paints over part of a pixel; on bare background it leaves a dot or nothing.
+    pub fn blend(&mut self, x: f32, y: f32, c: Rgb, strength: f32) {
+        if x < 0.0 || y < 0.0 || x as usize >= self.width || y as usize >= self.height {
+            return;
+        }
+        let pixel = &mut self.pixels[y as usize * self.width + x as usize];
+        *pixel = if pixel.1 >= 1.0 {
+            (mix(pixel.0, c, strength), 1.0)
+        } else {
+            (c, strength)
+        };
+    }
+    /// The color behind text in a cell, if the canvas covers most of it.
+    pub fn backdrop(&self, col: usize, row: usize) -> Option<Rgb> {
+        let solid: Vec<Rgb> = (0..8)
+            .map(|i| self.pixels[(row * 4 + i / 2) * self.width + col * 2 + i % 2])
+            .filter_map(|(c, a)| (a >= 1.0).then_some(c))
+            .collect();
+        (solid.len() >= 4).then(|| mean(solid.into_iter()))
     }
     /// The cell at a column and row, or `None` when nothing covers it.
     pub fn glyph(&self, col: u16, row: u16) -> Option<Glyph> {

@@ -106,8 +106,9 @@ impl Wizard {
             return Step::Cancel;
         }
         let esc = key.code == KeyCode::Esc;
-        // The first key only ends the intro: nobody can answer a screen they cannot see.
-        if self.intro.take().is_some() && !esc {
+        // Nobody can answer a card they cannot read yet: an early key only reveals it.
+        let hidden = self.intro.take().is_some_and(|t| t < intro::READABLE);
+        if hidden && !esc {
             return Step::None;
         }
         match self.screen {
@@ -804,6 +805,11 @@ mod tests {
         assert_eq!((w.screen, w.intro.get()), (Screen::Welcome, None));
         enter(&mut w);
         assert_eq!(w.screen, Screen::NerdFonts);
+
+        let mut w = wizard(&["anthropic"]);
+        w.intro.set(Some(intro::READABLE));
+        enter(&mut w);
+        assert_eq!(w.screen, Screen::NerdFonts, "the card was already readable");
 
         let mut w = wizard(&["anthropic"]);
         w.intro.set(Some(1.0));
