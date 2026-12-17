@@ -48,6 +48,9 @@ pub(super) struct Canvas {
     pub width: usize,
     pub height: usize,
     pub pixels: Vec<(Rgb, f32)>,
+    /// Set for a picture that stays on screen: cells are fitted to hide the seams that
+    /// short block glyphs leave, which motion hides by itself.
+    pub still: bool,
 }
 
 impl Canvas {
@@ -57,6 +60,7 @@ impl Canvas {
             width,
             height,
             pixels: vec![([0.0; 3], 0.0); width * height],
+            still: false,
         }
     }
     /// Paints over part of a pixel; on bare background it leaves a dot or nothing.
@@ -79,23 +83,6 @@ impl Canvas {
             .collect();
         (solid.len() >= 4).then(|| mean(solid.into_iter()))
     }
-    /// Gives every filled cell one color, that of most of its pixels.
-    pub fn flatten(&mut self) {
-        for (row, col) in
-            (0..self.height / 4).flat_map(|r| (0..self.width / 2).map(move |c| (r, c)))
-        {
-            let at: [usize; 8] =
-                std::array::from_fn(|i| (row * 4 + i / 2) * self.width + col * 2 + i % 2);
-            let pixels = at.map(|i| self.pixels[i]);
-            if pixels.iter().all(|p| p.1 >= 1.0) {
-                let (light, dark, mask) = split(&pixels.map(|p| p.0));
-                let most = if mask.count_ones() >= 4 { light } else { dark };
-                for i in at {
-                    self.pixels[i].0 = most;
-                }
-            }
-        }
-    }
     /// The cell at a column and row, or `None` when nothing covers it.
     pub fn glyph(&self, col: u16, row: u16) -> Option<Glyph> {
         let pixels: [(Rgb, Coverage); 8] = std::array::from_fn(|i| {
@@ -110,6 +97,9 @@ impl Canvas {
             };
             (c, coverage)
         });
+        if self.still {
+            return still(&pixels);
+        }
         if pixels.iter().all(|p| p.1 != Coverage::None) {
             return Some(full(&pixels.map(|p| p.0)));
         }
@@ -168,6 +158,65 @@ fn full(pixels: &[Rgb; 8]) -> Glyph {
         bg: color(dark),
         reversed: false,
     }
+}
+
+/// A cell of a still picture: dots along its outline, and inside it the quadrant glyph that
+/// looks right both where blocks fill the line and where they stop short of it.
+fn still(pixels: &[(Rgb, Coverage); 8]) -> Option<Glyph> {
+    /// How much of each pixel row a block glyph reaches in a font shorter than the line.
+    const REACH: [f32; 4] = [0.56, 1.0, 1.0, 0.33];
+    /// How much such fonts count against ones that fill the line.
+    const SHORT: f32 = 0.9;
+    /// A seam is easier to notice than a soft edge of the same size.
+    const SEAM: f32 = 3.0;
+    /// What a glyph must gain over a plain cell.
+    const GAIN: f32 = 0.024;
+
+    let solid = |i: &usize| pixels[*i].1 == Coverage::Solid;
+    let mask: u32 = (0..8).filter(solid).map(|i| 1 << i).sum();
+    let average = color(mean((0..8).filter(solid).map(|i| pixels[i].0)));
+    let plain = |ch, fg, bg| Glyph {
+        ch,
+        fg,
+        bg,
+        reversed: false,
+    };
+    match mask.count_ones() {
+        0 => return None,
+        1..=5 => return Some(plain(braille(mask), average, Color::Reset)),
+        6..=7 => return Some(plain(' ', Color::Reset, average)),
+        _ => {}
+    }
+    let fit = |quarters: usize| {
+        // Each pixel's color and how much of it the glyph and the background paint.
+        let parts: [(Rgb, f32, f32); 8] = std::array::from_fn(|i| {
+            let drawn = quarters >> (i / 4 * 2 + i % 2) & 1 == 1;
+            let glyph = if drawn {
+                1.0 - SHORT * (1.0 - REACH[i / 2])
+            } else {
+                0.0
+            };
+            (pixels[i].0, glyph, 1.0 - glyph)
+        });
+        let blend = |weight: fn(&(Rgb, f32, f32)) -> f32| {
+            let total = parts.iter().map(weight).sum::<f32>().max(1e-6);
+            let channel = |k: usize| parts.iter().map(|p| p.0[k] * weight(p)).sum::<f32>();
+            std::array::from_fn(|k| channel(k) / total)
+        };
+        let (fg, bg): (Rgb, Rgb) = (blend(|p| p.1), blend(|p| p.2));
+        let error = |(i, (c, glyph, behind)): (usize, &(Rgb, f32, f32))| {
+            let seam = SHORT * (1.0 - REACH[i / 2]) * (SEAM - 1.0);
+            glyph * distance(*c, fg) + (behind + seam) * distance(*c, bg)
+        };
+        let error: f32 = parts.iter().enumerate().map(error).sum();
+        let gain = if quarters == 0 { 0.0 } else { GAIN };
+        (error + gain, quarters, fg, bg)
+    };
+    let best = (0..15).map(fit).min_by(|a, b| a.0.total_cmp(&b.0));
+    best.map(|(_, quarters, fg, bg)| match quarters {
+        0 => plain(' ', Color::Reset, color(bg)),
+        _ => plain(QUADRANTS[quarters], color(fg), color(bg)),
+    })
 }
 
 /// A partly covered cell never paints a background, since the terminal's is unknown.
@@ -313,5 +362,19 @@ mod tests {
         let mut speck = [dark; 8];
         speck[3] = light;
         assert_eq!(canvas(speck).glyph(0, 0).unwrap().ch, '⠐');
+    }
+
+    #[test]
+    fn still_pictures_have_dotted_outlines_and_no_seams_in_solid_areas() {
+        let (blue, none) = (([0.1, 0.4, 0.9], 1.0), ([0.0; 3], 0.0));
+        let still = |pixels| {
+            let mut canvas = canvas(pixels);
+            canvas.still = true;
+            canvas.glyph(0, 0).unwrap()
+        };
+        let outline = still([none, none, none, none, none, blue, blue, blue]);
+        assert_eq!((outline.ch, outline.bg), ('⣠', Color::Reset));
+        let inside = still([blue; 8]);
+        assert_eq!((inside.ch, inside.bg), (' ', color(blue.0)));
     }
 }

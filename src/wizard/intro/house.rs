@@ -55,16 +55,6 @@ pub(super) fn draw(
                 (y as f32 + oy - house.center[1]) / house.radius,
             ];
             let granite = granite([p[0] - stone[0], p[1] - stone[1]], t, tones);
-            // At rest the ice has one color per cell: many fonts draw block glyphs shorter
-            // than the line, which would leave seams in a shape this small.
-            let p = if settled < 1.0 {
-                p
-            } else {
-                [
-                    ((x & !1) as f32 + 1.0 - house.center[0]) / house.radius,
-                    ((y & !3) as f32 + 2.0 - house.center[1]) / house.radius,
-                ]
-            };
             let sample = granite.or_else(|| {
                 (p[0].hypot(p[1]) * house.radius < iris).then(|| house.ice(p, stone, tones))
             });
@@ -90,17 +80,15 @@ pub(super) fn draw(
         }
         *pixel = (color, 1.0);
     }
-    if t >= SHINE {
-        canvas.flatten();
-    }
+    canvas.still = settled >= 1.0;
 }
 
 impl House {
     /// The rings at `p`, in house radii: thin dim bands while large, the full target when
-    /// settled.
+    /// settled, where the rings of the small house start on whole lines.
     fn ice(&self, p: Point, stone: Point, tones: &Tones) -> Rgb {
         let r = p[0].hypot(p[1]);
-        let soft = if self.settled < 1.0 { 0.8 } else { 0.1 } / self.radius;
+        let soft = lerp(0.8, 0.2, self.settled) / self.radius;
         let within = |large: f32, small: f32| {
             let edge = lerp(large, small, self.settled);
             smooth(edge + soft, edge - soft, r)
@@ -111,11 +99,11 @@ impl House {
         let pale = mix(calm, tones.white, bright);
         let band = |dim: Rgb, full: Rgb| mix(mix(calm, dim, 0.9), full, bright);
         let mut c = mix(calm, band(tones.dim_blue, tones.blue), within(1.0, 1.0));
-        c = mix(c, pale, within(0.83, 0.66));
-        c = mix(c, band(tones.dim_red, tones.red), within(0.62, 0.43));
+        c = mix(c, pale, within(0.83, 0.75));
+        c = mix(c, band(tones.dim_red, tones.red), within(0.62, 0.50));
         c = mix(c, pale, within(0.51, 0.1));
         let gap = (p[0] - stone[0] - 0.03).hypot(p[1] - stone[1] - 0.05) - STONE_RADIUS;
-        mix(c, tones.shade, 0.5 * smooth(0.12, -0.05, gap))
+        mix(c, tones.shade, 0.35 * smooth(0.12, -0.05, gap))
     }
 }
 
@@ -137,7 +125,7 @@ fn granite(p: Point, t: f32, tones: &Tones) -> Option<Rgb> {
         (p[0] * cos + p[1] * sin) / STONE_RADIUS,
         (p[1] * cos - p[0] * sin) / STONE_RADIUS,
     ];
-    if rounded_box(q, [0.58, 0.28], 0.28) < 0.0 {
+    if rounded_box(q, [0.62, 0.30], 0.30) < 0.0 {
         return Some(mix(tones.gold, [1.0; 3], smooth(0.1, -0.15, q[1]) * 0.35));
     }
     // Lit from the upper left, darker where the side curves away.
