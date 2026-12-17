@@ -10,6 +10,11 @@ pub(super) fn smooth(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
+/// `x` in `count` even steps per unit. A slow fade in steps leaves most cells unchanged from
+/// one frame to the next, which keeps the intro light enough for a remote terminal.
+pub(super) fn steps(x: f32, count: f32) -> f32 {
+    (x * count).round() / count
+}
 /// A stable pseudo-random value in `0..=1` for a lattice point.
 pub(super) fn noise(x: i32, y: i32) -> f32 {
     let mut h = (x as u32)

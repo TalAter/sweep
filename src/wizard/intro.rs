@@ -9,10 +9,11 @@ mod script;
 
 use crate::tui::Appearance;
 use broom::LAND;
-use math::{noise, smooth};
+use math::{noise, smooth, steps};
 use raster::{Canvas, Rgb, color, hex, mix};
 use ratatui::{buffer::Buffer, layout::Rect, style::Color, style::Modifier};
 use script::Wall;
+use std::rc::Rc;
 
 /// When the stone stops on the button and a shine runs across the logo.
 const SHINE: f32 = 5.15;
@@ -112,17 +113,17 @@ pub(super) fn draw(
     let mut canvas = Canvas::new(area.width, area.height);
     let Some(t) = elapsed.filter(|t| *t < END) else {
         house::draw(&mut canvas, END, None, [0.0; 2], place, &tones);
-        compose(buf, area, &canvas, &[], |_| true);
+        compose(buf, area, &canvas, &[], |_| true, false);
         return;
     };
     let path = broom::Path::new(&canvas);
-    let swept = path.swept(&canvas, t);
+    let swept = path.swept(&canvas);
     // Midway between the logo and the middle of the screen, so the rings frame both.
     let stage = [
         place.logo.0 * 2.0,
         (place.logo.1 * 4.0 + path.height * 0.5) / 2.0,
     ];
-    house::draw(&mut canvas, t, Some(&swept), stage, place, &tones);
+    house::draw(&mut canvas, t, Some(&swept[..]), stage, place, &tones);
     let mut frame = Frame {
         cols: area.width as usize,
         rows: area.height as usize,
@@ -156,7 +157,17 @@ pub(super) fn draw(
         frame.put(letter, &covered);
     }
     let clean = |i: usize| frame.clean_at(i) <= t;
-    compose(buf, area, &frame.canvas, &frame.texts, clean);
+    compose(buf, area, &frame.canvas, &frame.texts, clean, true);
+}
+
+/// Rounds a color to 64 levels a channel. Nobody sees it in motion, and a cell whose color
+/// rounds to what is already on screen is not sent again.
+fn coarse(color: Color) -> Color {
+    let round = |v: u8| (v.saturating_add(2) & 0xfc) | v >> 6;
+    match color {
+        Color::Rgb(r, g, b) => Color::Rgb(round(r), round(g), round(b)),
+        other => other,
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -176,6 +187,7 @@ fn compose(
     canvas: &Canvas,
     texts: &[Option<Text>],
     uncovered: impl Fn(usize) -> bool,
+    moving: bool,
 ) {
     for row in 0..area.height {
         for col in 0..area.width {
@@ -192,6 +204,11 @@ fn compose(
                 cell.set_char(glyph.ch).set_fg(glyph.fg).set_bg(glyph.bg);
             } else if !uncovered(i) {
                 cell.reset();
+            } else {
+                continue;
+            }
+            if moving {
+                (cell.fg, cell.bg) = (coarse(cell.fg), coarse(cell.bg));
             }
         }
     }
@@ -206,7 +223,7 @@ struct Frame {
     texts: Vec<Option<Text>>,
     path: broom::Path,
     /// When each pixel was swept.
-    swept: Vec<f32>,
+    swept: Rc<[f32]>,
     tones: Tones,
     light: bool,
     t: f32,
@@ -402,7 +419,7 @@ impl Frame {
                     }
                 }
                 let (base, strength) = if letter.alarming {
-                    let red = 0.45 + 0.55 * menace;
+                    let red = 0.45 + 0.55 * steps(menace, 4.0);
                     (mix(self.tones.text, self.tones.alarm, red), 0.95)
                 } else {
                     let grain = 0.60 + 0.40 * noise(line, col as i32 / 9);
@@ -412,8 +429,8 @@ impl Frame {
                 let text = Text {
                     cell,
                     ch: letter.ch,
-                    color: mix(base, self.tones.hot, fresh.max(quake).max(near)),
-                    strength: strength * (1.0 - 0.75 * shadow),
+                    color: mix(base, self.tones.hot, steps(fresh.max(quake).max(near), 6.0)),
+                    strength: strength * (1.0 - 0.75 * steps(shadow, 4.0)),
                     bold: letter.alarming,
                 };
                 self.put(text, covered);

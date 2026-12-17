@@ -1,7 +1,7 @@
 //! The curling broom: its scrubbing path, what it has cleaned, and how it is drawn.
 use super::math::{Point, noise, rounded_box, segment, smooth};
 use super::raster::{Canvas, Rgb, hex, mix, scale};
-use std::f32::consts::PI;
+use std::{cell::RefCell, f32::consts::PI, rc::Rc};
 
 pub(super) const LAND: f32 = 1.70;
 pub(super) const LEAVE: f32 = 4.00;
@@ -72,11 +72,24 @@ impl Path {
     pub fn visible(&self, t: f32) -> Option<Broom> {
         (t > LAND - DROP && t < LEAVE + EXIT).then(|| self.broom(t))
     }
-    /// When each pixel was first swept, up to `t`; infinity where it has not been.
-    pub fn swept(&self, canvas: &Canvas, t: f32) -> Vec<f32> {
+    /// When each pixel is first swept. Every frame needs the whole map, so the last one is
+    /// kept until the size changes.
+    pub fn swept(&self, canvas: &Canvas) -> Rc<[f32]> {
+        type Map = ((usize, usize), Rc<[f32]>);
+        thread_local!(static LAST: RefCell<Option<Map>> = const { RefCell::new(None) });
+        let size = (canvas.width, canvas.height);
+        LAST.with_borrow_mut(|last| match last {
+            Some((of, map)) if *of == size => map.clone(),
+            _ => {
+                let map: Rc<[f32]> = self.sweep(size).into();
+                *last = Some((size, map.clone()));
+                map
+            }
+        })
+    }
+    fn sweep(&self, (width, height): (usize, usize)) -> Vec<f32> {
         const STEP: f32 = 1.0 / 150.0;
-        let (width, height) = (canvas.width, canvas.height);
-        let mut when = vec![f32::INFINITY; width * height];
+        let mut when = vec![LEAVE; width * height];
         let (half, depth) = (self.head * 0.5, self.head * 0.085);
         let clip = |v: f32, max: usize| (v.max(0.0) as usize).min(max);
         let wake = |broom: &Broom| clip(broom.at[0] - self.head * 0.62, width);
@@ -84,7 +97,7 @@ impl Path {
         let mut step = 0;
         loop {
             let now = LAND + step as f32 * STEP;
-            if now > t.min(LEAVE) {
+            if now > LEAVE {
                 break;
             }
             step += 1;
@@ -112,9 +125,6 @@ impl Path {
                 }
             }
             cleared = cleared.max(wake(&broom));
-        }
-        if t > LEAVE {
-            when.iter_mut().for_each(|pixel| *pixel = pixel.min(LEAVE));
         }
         when
     }

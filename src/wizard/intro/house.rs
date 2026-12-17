@@ -1,7 +1,7 @@
 //! The ice behind the script: a huge dim house that shrinks onto the card while a stone
 //! slides to its button.
 use super::broom::{LAND, LEAVE, STROKES};
-use super::math::{Point, lerp, noise, rounded_box, smooth};
+use super::math::{Point, lerp, noise, rounded_box, smooth, steps};
 use super::raster::{Canvas, Rgb, mix, scale};
 use super::{Place, SHINE, Tones};
 
@@ -67,13 +67,16 @@ pub(super) fn draw(
             continue;
         }
         let mut color = scale(color, 1.0 / hits);
-        if swept.is_some() {
-            // Still warm where the broom just passed.
+        if let Some(swept) = swept {
+            // Still warm where the broom just passed; one warmth per cell keeps it a flat
+            // color, half the bytes of a two-tone glyph.
+            let middle = swept[(y & !3 | 2) * canvas.width + (x & !1)];
+            let cleaned = if middle <= t { middle } else { cleaned };
             let age = t - cleaned;
             let stroke = ((cleaned - LAND) / (LEAVE - LAND) * STROKES) as i32;
-            let streak = 0.22 + 0.33 * noise(x as i32 / 2, stroke);
+            let streak = 0.22 + 0.33 * noise(x as i32 / 4, stroke);
             let heat = (-age * 13.0).exp() * 0.55 + (-age * 2.6).exp() * streak;
-            color = mix(color, tones.heat, heat * (1.0 - settled));
+            color = mix(color, tones.heat, steps(heat * (1.0 - settled), 14.0));
         }
         *pixel = (color, 1.0);
     }
@@ -91,7 +94,7 @@ impl House {
         };
         // Full color only arrives once the rings have mostly left the text.
         let bright = self.settled.powi(3);
-        let calm = mix(tones.ice, tones.deep, smooth(0.1, 0.95, r));
+        let calm = mix(tones.ice, tones.deep, steps(smooth(0.1, 0.95, r), 6.0));
         let pale = mix(calm, tones.white, bright);
         let band = |dim: Rgb, full: Rgb| mix(mix(calm, dim, 0.9), full, bright);
         let mut c = mix(calm, band(tones.dim_blue, tones.blue), within(1.0, 1.0));
