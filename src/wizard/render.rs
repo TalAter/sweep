@@ -71,11 +71,23 @@ const LOGO: [&str; 6] = [
     "███████║╚███╔███╔╝███████╗███████╗██║",
     "╚══════╝ ╚══╝╚══╝ ╚══════╝╚══════╝╚═╝",
 ];
+/// The logo half as large again. Strokes are three columns by a row and a half, so each
+/// starts halfway down a row and ends on a row's edge, where the outline sits against it.
+const LARGE_LOGO: [&str; 9] = [
+    "▄▄▄▄▄▄▄▄▄▄▄╗▄▄▄╗      ▄▄▄╗▄▄▄▄▄▄▄▄▄▄▄╗▄▄▄▄▄▄▄▄▄▄▄╗▄▄▄▄▄▄▄▄▄╗",
+    "███████████║███║      ███║███████████║███████████║███████████╗",
+    "███╔═══════╝███║      ███║███╔═══════╝███╔═══════╝███╔════███║",
+    "███▄▄▄▄▄▄▄▄╗███║  ▄╗  ███║███▄▄▄▄▄╗   ███▄▄▄▄▄╗   ███▄▄▄▄▄███║",
+    "███████████║███║ ███╗ ███║████████║   ████████║   █████████╔═╝",
+    "╚═══════███║███║█████╗███║███╔════╝   ███╔════╝   ███╔═════╝",
+    "▄▄▄▄▄▄▄▄███║███▄█████▄███║███▄▄▄▄▄▄▄▄╗███▄▄▄▄▄▄▄▄╗███║",
+    "███████████║╚█████╔█████╔╝███████████║███████████║███║",
+    "╚══════════╝ ╚════╝╚════╝ ╚══════════╝╚══════════╝╚══╝",
+];
 const NERD_SAMPLE: &str = "\u{F08D9}  \u{F1D0}  \u{EDD6}  \u{F1D1}";
 const DISCLAIMER_HEAD: &str = "Sweep will route your queries through the ";
 const DISCLAIMER_TAIL: &str = " CLI instead of calling the Anthropic API directly. This is slower, and your prompts flow through Claude Code under its own terms — bring your own subscription and credentials.";
 const MAX_CARD_WIDTH: u16 = 74;
-const LOGO_WIDTH: u16 = 41;
 
 /// The house beside the welcome copy, at the largest size the terminal has room for.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -84,7 +96,7 @@ enum Art {
     Compact,
     /// In its own columns to the right of the copy.
     House,
-    /// Twice the size, beside a logo twice the size.
+    /// Half as large again, beside a logo half as large again.
     Grand,
 }
 impl Art {
@@ -92,7 +104,7 @@ impl Art {
         let fits = |art: Art| {
             let (columns, rows) = art.size();
             let columns = if art == Art::Compact { 0 } else { columns };
-            area.width >= art.card_width() + columns + 4 && area.height >= rows + 6
+            area.width >= MAX_CARD_WIDTH + columns + 4 && area.height >= rows + 6
         };
         [Art::Grand, Art::House, Art::Compact]
             .into_iter()
@@ -102,60 +114,9 @@ impl Art {
         match self {
             Art::Compact => (24, 12),
             Art::House => (36, 18),
-            Art::Grand => (72, 36),
+            Art::Grand => (54, 27),
         }
     }
-    /// The card's width before the house gets columns of its own.
-    fn card_width(self) -> u16 {
-        match self {
-            Art::Grand => 2 * LOGO_WIDTH + 14,
-            _ => MAX_CARD_WIDTH,
-        }
-    }
-}
-
-/// The logo at twice the size. Blocks double. The outline keeps its weight and its distance
-/// from the letters, so it is redrawn along the larger letters: every stroke stays against
-/// the block it shadows and is lengthened to reach the next one.
-fn enlarged(logo: &[&str]) -> Vec<String> {
-    let width = logo
-        .iter()
-        .map(|row| row.chars().count())
-        .max()
-        .unwrap_or(0);
-    let mut cells = vec![vec![' '; width * 2]; logo.len() * 2];
-    for (row, line) in logo.iter().enumerate() {
-        for (col, ch) in line.chars().enumerate() {
-            let (x, y) = (col * 2, row * 2);
-            let (down, right) = match ch {
-                ' ' => continue,
-                '█' => {
-                    cells[y][x..x + 2].fill('█');
-                    cells[y + 1][x..x + 2].fill('█');
-                    continue;
-                }
-                '║' | '╗' => (true, false),
-                '═' | '╚' => (false, true),
-                '╔' => (true, true),
-                _ => (false, false),
-            };
-            cells[y][x] = ch;
-            if down {
-                cells[y + 1][x] = '║';
-            }
-            if right {
-                cells[y][x + 1] = '═';
-            }
-        }
-    }
-    let mut rows: Vec<String> = cells
-        .into_iter()
-        .map(|row| row.into_iter().collect::<String>().trim_end().to_string())
-        .collect();
-    while rows.last().is_some_and(String::is_empty) {
-        rows.pop();
-    }
-    rows
 }
 
 /// Everything the card needs besides its border: body lines, the action bar, and
@@ -201,7 +162,7 @@ pub(super) fn render(w: &Wizard, frame: &mut Frame<'_>) {
     let (art_columns, art_rows) = art.filter(|_| rests).map_or((0, 0), Art::size);
     let (card, beside) = match art {
         Some(Art::Compact) if rests => (MAX_CARD_WIDTH, art_columns + 1),
-        Some(art) => (art.card_width() + art_columns, art_columns),
+        Some(_) => (MAX_CARD_WIDTH + art_columns, art_columns),
         None => (MAX_CARD_WIDTH, 0),
     };
     let width = card.min(area.width - 4);
@@ -324,10 +285,10 @@ pub(super) fn render(w: &Wizard, frame: &mut Frame<'_>) {
             Rect::new(inner.x + 3, action_y, content_width.saturating_sub(3), 1),
         );
     }
-    let scale = if grand { 2.0 } else { 1.0 };
+    let logo: &[&str] = if grand { &LARGE_LOGO } else { &LOGO };
     let logo = (
-        f32::from(body_area.x) + f32::from(LOGO_WIDTH) / 2.0 * scale,
-        f32::from(body_area.y) + LOGO.len() as f32 / 2.0 * scale,
+        f32::from(body_area.x) + logo[0].chars().count() as f32 / 2.0,
+        f32::from(body_area.y) + logo.len() as f32 / 2.0,
     );
     // The house must never crowd out text.
     let place = art.filter(|_| max_scroll == 0).map(|art| {
@@ -438,13 +399,9 @@ fn content(w: &Wizard, width: u16, wp: &WizardPalette, grand: bool) -> Content {
     match w.screen {
         Screen::Welcome => {
             content.indent = 3;
-            let logo = if grand {
-                enlarged(&LOGO)
-            } else {
-                LOGO.map(String::from).to_vec()
-            };
+            let logo: &[&'static str] = if grand { &LARGE_LOGO } else { &LOGO };
             let last = logo.len() as u16 - 1;
-            for (i, row) in logo.into_iter().enumerate() {
+            for (i, row) in logo.iter().copied().enumerate() {
                 let fg = tui::gradient(wp.logo.0, wp.logo.1, i as u16, last);
                 content
                     .lines
@@ -1019,29 +976,28 @@ mod tests {
     }
 
     #[test]
-    fn large_terminals_get_the_logo_and_house_at_twice_the_size() {
+    fn large_terminals_get_the_logo_and_house_half_as_large_again() {
         let mut w = all();
         w.color_level = 3;
-        let buf = buffer(&w, 180, 46);
+        let buf = buffer(&w, 140, 36);
         let lines = rows(&buf);
-        // The outline is redrawn along the larger letters, not doubled.
-        assert!(lines.iter().any(|r| r.contains("╔═════════╝")));
-        assert!(lines.iter().any(|r| r.contains("╚═════════════╝")));
-        assert!(!lines.iter().any(|r| r.contains("╗╗") || r.contains("║║")));
+        assert!(lines.iter().any(|r| r.contains(LARGE_LOGO[8])));
         let house = |buf: &Buffer| {
             let painted = |p: &ratatui::layout::Position| buf[*p].bg != Color::Reset;
             let columns: Vec<u16> = buf.area.positions().filter(painted).map(|p| p.x).collect();
             columns.iter().max().unwrap() - columns.iter().min().unwrap()
         };
-        assert!(house(&buf) > 100, "logo and a 72-column house");
-        // Where blocks leave gaps, every pixel of the usual picture is a whole cell.
-        let halves = |buf: &Buffer| {
+        assert!(house(&buf) > 100, "logo and a 54-column house");
+        // Where blocks leave gaps, the house is drawn a whole cell at a time.
+        let halves = |w: &Wizard| {
+            let buf = buffer(w, 140, 36);
+            let painted = |c: &&ratatui::buffer::Cell| c.bg != Color::Reset;
             let half = |c: &&ratatui::buffer::Cell| matches!(c.symbol(), "▀" | "▄");
-            buf.content.iter().filter(half).count()
+            buf.content.iter().filter(painted).filter(half).count()
         };
-        assert!(halves(&buf) > 0);
+        assert!(halves(&w) > 0);
         w.exact_blocks = false;
-        assert_eq!(halves(&buffer(&w, 180, 46)), 0);
+        assert_eq!(halves(&w), 0);
     }
 
     #[test]

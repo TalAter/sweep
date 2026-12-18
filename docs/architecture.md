@@ -122,10 +122,10 @@ each frame small.
 Many fonts draw block characters shorter than the line, so solid areas are painted
 as cell background. The resting house is a fixed picture (`intro/art.rs`) that the
 animated house and stone converge on, at the largest of three sizes the terminal
-fits: 24×12 beside the logo, 36×18 in its own columns, or 72×36 beside a logo
-redrawn at twice the size. A cell holds two pixels only in terminals known to draw
+fits: 24×12 beside the logo, 36×18 in its own columns, or 54×27 beside a logo
+redrawn half as large again. A cell holds two pixels only in terminals known to draw
 block characters themselves. Elsewhere each cell is one color: the largest size
-shows the 36×18 picture with a cell per pixel, the middle one averages pixel
+has a picture drawn for whole cells, the middle one averages pixel
 pairs, and the smallest house leaves once the intro ends. Below 24-bit color the
 pictures lose their grain. Partly covered
 cells keep the terminal's own background, which is unknown. Review

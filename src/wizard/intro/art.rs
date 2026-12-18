@@ -19,25 +19,24 @@ struct Set {
 
 static COMPACT_SET: LazyLock<Set> = LazyLock::new(|| Set::new(Picture::parse(&COMPACT)));
 static HOUSE_SET: LazyLock<Set> = LazyLock::new(|| Set::new(Picture::parse(&HOUSE)));
-static DOUBLE_SET: LazyLock<Set> = LazyLock::new(|| Set {
-    grained: HOUSE_SET.grained.doubled(),
-    plain: HOUSE_SET.plain.doubled(),
-});
-/// The house redrawn with twice the detail, for where it is shown at twice the size.
-static FINE: LazyLock<Picture> = LazyLock::new(|| {
-    let rows: Vec<&str> = include_str!("house72.txt").lines().collect();
-    Picture::parse(&rows)
-});
+/// The house redrawn half as large again, with the detail that size has room for.
+static FINE_SET: LazyLock<Set> = LazyLock::new(|| Set::new(file(include_str!("house54.txt"))));
+/// The same picture with one color to a cell.
+static WHOLE_SET: LazyLock<Set> = LazyLock::new(|| Set::new(file(include_str!("house54w.txt"))));
+
+fn file(text: &str) -> Picture {
+    Picture::parse(&text.lines().collect::<Vec<_>>())
+}
 
 /// The picture for a house `columns` wide, if one is drawn at that size. `plain` drops the
 /// grain, for terminals short of 24-bit color. `split` says cells can hold two pixels, which
-/// the finest picture needs; without it the house is enlarged so each pixel fills a cell.
+/// the finest picture needs; without it that size has a picture of whole cells.
 pub(super) fn picture(columns: usize, plain: bool, split: bool) -> Option<&'static Picture> {
     let set = match columns {
         24 => &*COMPACT_SET,
         36 => &*HOUSE_SET,
-        72 if split && !plain => return Some(&FINE),
-        72 => &*DOUBLE_SET,
+        54 if split => &*FINE_SET,
+        54 => &*WHOLE_SET,
         _ => return None,
     };
     Some(if plain { &set.plain } else { &set.grained })
@@ -86,16 +85,6 @@ impl Picture {
         Self {
             size: self.size,
             pixels: (0..4).fold(self.pixels.clone(), |pixels, _| merge(pixels)),
-        }
-    }
-
-    /// Every pixel as a block of four: at twice the size each pixel fills a whole cell.
-    fn doubled(&self) -> Self {
-        let size = self.size * 2;
-        let pixel = |i: usize| self.pixels[i / size / 2 * self.size + i % size / 2];
-        Self {
-            size,
-            pixels: (0..size * size).map(pixel).collect(),
         }
     }
 
@@ -247,7 +236,7 @@ mod tests {
 
     #[test]
     fn every_pixel_is_printed_as_half_of_a_cell() {
-        for columns in [24, 36, 72] {
+        for columns in [24, 36, 54] {
             let picture = picture(columns, false, true).unwrap();
             let mut buf = Buffer::empty(Rect::new(0, 0, 76, 38));
             picture.print(&mut buf, 2, 1, true);
@@ -267,15 +256,12 @@ mod tests {
     }
 
     #[test]
-    fn at_twice_the_size_every_pixel_is_a_whole_cell() {
-        let mut buf = Buffer::empty(Rect::new(0, 0, 72, 36));
-        picture(72, false, false)
+    fn the_largest_house_has_a_picture_of_whole_cells() {
+        let mut buf = Buffer::empty(Rect::new(0, 0, 54, 27));
+        picture(54, false, false)
             .unwrap()
             .print(&mut buf, 0, 0, true);
         assert!(buf.content.iter().all(|cell| cell.symbol() == " "));
-        let house = picture(36, false, true).unwrap();
-        let expected = house.pixel(18, 9).map(color).unwrap();
-        assert_eq!(buf[(36, 9)].bg, expected);
-        assert_eq!(buf[(37, 9)].bg, expected);
+        assert_ne!(buf[(27, 13)].bg, Color::Reset);
     }
 }
