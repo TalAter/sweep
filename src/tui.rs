@@ -1029,9 +1029,8 @@ pub async fn run_session(
     appearance: Appearance,
     nerd_fonts: bool,
 ) -> Result<InstallDecision, Box<SessionError>> {
-    use std::io::IsTerminal;
     let mut session = Session::new(start, appearance, nerd_fonts);
-    session.ui.color_level = color_level(io::stderr().is_terminal());
+    session.ui.color_level = dialog_color_level();
     run_session_inner(&mut session, provider)
         .await
         .map_err(|error| Box::new(session.failure(error)))
@@ -1896,6 +1895,95 @@ pub fn animation_allowed() -> bool {
 pub fn color_level(is_tty: bool) -> u8 {
     color_level_with(is_tty, &std::env::vars().collect())
 }
+
+/// The color level for a full-screen dialog on stderr. The environment decides when it can;
+/// SSH forwards little of it, so a terminal left at 256 colors is asked directly.
+pub fn dialog_color_level() -> u8 {
+    use std::io::IsTerminal;
+    let level = color_level(io::stderr().is_terminal());
+    let forced = std::env::var_os("FORCE_COLOR").is_some();
+    if level == 2 && !forced && ask_terminal().is_some_and(|reply| has_truecolor(&reply)) {
+        return 3;
+    }
+    level
+}
+
+/// Sets a 24-bit background and asks for the current attributes back, asks for the
+/// terminal's name, and ends with a device-attributes request that every terminal answers.
+const TRUECOLOR_QUERY: &[u8] = b"\x1b[48;2;1;2;3m\x1bP$qm\x1b\\\x1b[0m\x1b[>q\x1b[c";
+
+/// Whether a reply to [`TRUECOLOR_QUERY`] reports the 24-bit background, or names a
+/// terminal known to draw 24-bit color.
+fn has_truecolor(reply: &[u8]) -> bool {
+    let reply = String::from_utf8_lossy(reply).to_lowercase();
+    let after = |marker: &str| reply.split_once(marker).map(|(_, rest)| rest);
+    let attributes = after("\x1bp1$r").map(|rest| rest.split('\x1b').next().unwrap_or(""));
+    let echoed = attributes.is_some_and(|sgr| {
+        let numbers: Vec<&str> = sgr.split([':', ';']).filter(|n| !n.is_empty()).collect();
+        numbers
+            .windows(2)
+            .any(|pair| pair[0] == "48" && pair[1].starts_with('2'))
+            && numbers
+                .windows(3)
+                .any(|rgb| rgb[0] == "1" && rgb[1] == "2" && rgb[2].starts_with('3'))
+    });
+    let known = ["ghostty", "kitty", "wezterm", "iterm2", "foot", "contour"];
+    let named = after("\x1bp>|").is_some_and(|name| known.iter().any(|k| name.starts_with(k)));
+    echoed || named
+}
+
+/// Writes [`TRUECOLOR_QUERY`] to the controlling terminal and collects its replies, or
+/// `None` when the terminal cannot be asked or stays silent for a second.
+fn ask_terminal() -> Option<Vec<u8>> {
+    use std::io::{Read, Write};
+    use std::os::fd::AsRawFd;
+    let mut tty = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/tty")
+        .ok()?;
+    let fd = tty.as_raw_fd();
+    // SAFETY: `fd` is an open terminal for the whole block and `saved` is filled by
+    // `tcgetattr` before it is read.
+    let saved = unsafe {
+        let mut saved = std::mem::zeroed::<libc::termios>();
+        if libc::tcgetattr(fd, &mut saved) != 0 {
+            return None;
+        }
+        let mut raw = saved;
+        libc::cfmakeraw(&mut raw);
+        if libc::tcsetattr(fd, libc::TCSANOW, &raw) != 0 {
+            return None;
+        }
+        saved
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+    let mut reply = Vec::new();
+    let mut complete = tty.write_all(TRUECOLOR_QUERY).is_err();
+    while !complete {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        let mut poll = libc::pollfd {
+            fd,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: `poll` points at one valid descriptor entry.
+        if left.is_zero() || unsafe { libc::poll(&mut poll, 1, left.as_millis() as i32) } <= 0 {
+            break;
+        }
+        let mut chunk = [0; 256];
+        match tty.read(&mut chunk) {
+            Ok(n) if n > 0 => reply.extend_from_slice(&chunk[..n]),
+            _ => break,
+        }
+        // The device-attributes answer comes last: `ESC [ ? … c`.
+        let answer = reply.windows(3).rposition(|w| w == b"\x1b[?");
+        complete = answer.is_some_and(|at| reply[at..].contains(&b'c'));
+    }
+    // SAFETY: restores the attributes read above on the same open terminal.
+    unsafe { libc::tcsetattr(fd, libc::TCSANOW, &saved) };
+    complete.then_some(reply)
+}
 fn color_level_with(is_tty: bool, env: &std::collections::HashMap<String, String>) -> u8 {
     if env.contains_key("NO_COLOR") {
         return 0;
@@ -1936,6 +2024,10 @@ fn color_level_with(is_tty: bool, env: &std::collections::HashMap<String, String
         env.get("TERM_PROGRAM").map(String::as_str),
         Some("iTerm.app" | "vscode" | "ghostty" | "WezTerm" | "Hyper")
     ) {
+        return 3;
+    }
+    // iTerm2 sets this one so that it survives SSH.
+    if env.get("LC_TERMINAL").is_some_and(|name| name == "iTerm2") {
         return 3;
     }
     if env
@@ -2056,8 +2148,25 @@ mod color_tests {
         assert_eq!(color_level_with(true, &env), 1);
         env.insert("TERM".into(), "xterm-256color".into());
         assert_eq!(color_level_with(true, &env), 2);
+        env.insert("LC_TERMINAL".into(), "iTerm2".into());
+        assert_eq!(color_level_with(true, &env), 3);
+        env.remove("LC_TERMINAL");
         env.insert("COLORTERM".into(), "truecolor".into());
         assert_eq!(color_level_with(true, &env), 3);
+    }
+    #[test]
+    fn terminal_replies_reveal_truecolor() {
+        let attributes = "\x1b[?62;22c";
+        // The 24-bit background comes back, in either separator style.
+        assert!(has_truecolor(b"\x1bP1$r0;48:2::1:2:3m\x1b\\\x1b[?62c"));
+        assert!(has_truecolor(b"\x1bP1$r48;2;1;2;3m\x1b\\\x1b[?62c"));
+        // A 256-color terminal rounds it to its palette or cannot say.
+        assert!(!has_truecolor(b"\x1bP1$r0;48;5;16m\x1b\\\x1b[?62c"));
+        assert!(!has_truecolor(b"\x1bP0$r\x1b\\\x1b[?62c"));
+        assert!(!has_truecolor(attributes.as_bytes()));
+        // A known terminal's name is enough.
+        assert!(has_truecolor(b"\x1bP>|ghostty 1.2.0\x1b\\\x1b[?62c"));
+        assert!(!has_truecolor(b"\x1bP>|XTerm(390)\x1b\\\x1b[?62c"));
     }
     #[test]
     fn no_color_buffer_keeps_risk_warning_and_confirmation() {

@@ -5,7 +5,7 @@ mod providers;
 mod render;
 mod screens;
 
-use std::{collections::HashMap, io::IsTerminal, path::Path};
+use std::{collections::HashMap, path::Path};
 
 use crate::{
     models_dev::{MODELS_DEV_URL, ModelCatalog, ModelListError},
@@ -158,7 +158,7 @@ pub async fn run(home: &Path, env: &HashMap<String, String>) -> anyhow::Result<O
     let signals = tui::SessionSignals::open()?;
     let appearance = tui::detect_appearance(home);
     let mut wizard = Wizard::new(appearance.appearance, providers::available(env));
-    wizard.color_level = tui::color_level(std::io::stderr().is_terminal());
+    wizard.color_level = tui::dialog_color_level();
     if wizard.color_level >= 2 && tui::animation_allowed() {
         wizard.intro.set(Some(0.0));
     }
