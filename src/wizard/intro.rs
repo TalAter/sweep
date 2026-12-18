@@ -1,6 +1,7 @@
 //! The welcome screen's opening: an installer's source floods the terminal, and a curling
 //! broom scrubs it away to uncover the finished card. Every frame is a pure function of
 //! time, so dropped frames cost nothing.
+mod art;
 mod broom;
 mod house;
 mod math;
@@ -62,11 +63,11 @@ fn tones(light: bool, limited: bool) -> Tones {
     .map(hex);
     let [text, alarm, hot, blue, white, red, shade, ground] = if light {
         [
-            0x8d97a8, 0xd8343f, 0x1d3557, 0x2a6fdb, 0xf7fbff, 0xe2394a, 0x5f86b5, 0xffffff,
+            0x8d97a8, 0xd8343f, 0x1d3557, 0x2060cc, 0xabc5d9, 0xc1374c, 0x5f86b5, 0xffffff,
         ]
     } else {
         [
-            0x5c6a82, 0xe0444e, 0xe8f6ff, 0x2f78ea, 0xd6e6fa, 0xea4152, 0x000000, 0x0d1017,
+            0x5c6a82, 0xe0444e, 0xe8f6ff, 0x2060cc, 0xabc5d9, 0xc1374c, 0x000000, 0x0d1017,
         ]
     }
     .map(hex);
@@ -112,8 +113,14 @@ pub(super) fn draw(
     };
     let mut canvas = Canvas::new(area.width, area.height);
     let Some(t) = elapsed.filter(|t| *t < END) else {
-        house::draw(&mut canvas, END, None, [0.0; 2], place, &tones);
-        compose(buf, area, &canvas, &[], |_| true, false);
+        if place.radius * 4.0 == art::SIZE as f32 {
+            let half = art::SIZE as f32 / 2.0;
+            let corner = (place.x - half, place.y - half / 2.0);
+            art::print(buf, area.x + corner.0 as u16, area.y + corner.1 as u16);
+        } else {
+            house::draw(&mut canvas, END, None, [0.0; 2], place, &tones);
+            compose(buf, area, &canvas, &[], |_| true, false);
+        }
         return;
     };
     let path = broom::Path::new(&canvas);

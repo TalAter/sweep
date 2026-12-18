@@ -1,14 +1,22 @@
 //! The ice behind the script: a huge dim house that shrinks onto the card while a stone
-//! slides to its button.
+//! slides to its button, ending as the picture in `art`.
+use super::art;
 use super::broom::{LAND, LEAVE, STROKES};
-use super::math::{Point, lerp, noise, rounded_box, smooth, steps};
+use super::math::{Point, lerp, noise, smooth, steps};
 use super::raster::{Canvas, Rgb, mix, scale};
 use super::{Place, SHINE, Tones};
 
 /// When the house shrinks into the card, and when the stone slides in to rest at `SHINE`.
 const SHRINK: (f32, f32) = (3.95, 5.00);
 const STONE_IN: f32 = 4.00;
-const STONE_RADIUS: f32 = 0.30;
+const STONE_RADIUS: f32 = 0.31;
+/// Where the picture has the stone and the middle of its rings, in house radii from the
+/// picture's own middle, and how far out its ice reaches.
+const REST: Point = [-0.01, 0.0];
+const MIDDLE: Point = [0.0, 0.028];
+const EDGE: f32 = 0.975;
+/// After the stone stops, the picture's own stone and shadow replace the moving ones.
+const SET: f32 = 0.3;
 
 struct House {
     center: Point,
@@ -39,7 +47,7 @@ pub(super) fn draw(
         settled,
     };
     // Ice beyond the house closes in on it like an iris.
-    let iris = grow(width.hypot(height), radius);
+    let iris = grow(width.hypot(height), radius * EDGE);
     let stone = stone_at(t);
     for (i, pixel) in canvas.pixels.iter_mut().enumerate() {
         let (x, y) = (i % canvas.width, i / canvas.width);
@@ -54,10 +62,8 @@ pub(super) fn draw(
                 (x as f32 + ox - house.center[0]) / house.radius,
                 (y as f32 + oy - house.center[1]) / house.radius,
             ];
-            let granite = granite([p[0] - stone[0], p[1] - stone[1]], t, tones);
-            let sample = granite.or_else(|| {
-                (p[0].hypot(p[1]) * house.radius < iris).then(|| house.ice(p, stone, tones))
-            });
+            let granite = granite([p[0] - stone[0], p[1] - stone[1]], t);
+            let sample = granite.or_else(|| house.ice(p, t, stone, iris, tones));
             if let Some(sample) = sample {
                 color = std::array::from_fn(|c| color[c] + sample[c]);
                 hits += 1.0;
@@ -80,14 +86,14 @@ pub(super) fn draw(
         }
         *pixel = (color, 1.0);
     }
-    canvas.still = settled >= 1.0;
+    canvas.still = swept.is_none();
 }
 
 impl House {
-    /// The rings at `p`, in house radii: thin dim bands while large, the full target when
-    /// settled, where the rings of the small house start on whole lines.
-    fn ice(&self, p: Point, stone: Point, tones: &Tones) -> Rgb {
-        let r = p[0].hypot(p[1]);
+    /// The ice at `p`, in house radii: thin dim rings out to `iris` while large, the picture
+    /// once settled.
+    fn ice(&self, p: Point, t: f32, stone: Point, iris: f32, tones: &Tones) -> Option<Rgb> {
+        let r = (p[0] - MIDDLE[0]).hypot(p[1] - MIDDLE[1]);
         let soft = lerp(0.8, 0.2, self.settled) / self.radius;
         let within = |large: f32, small: f32| {
             let edge = lerp(large, small, self.settled);
@@ -98,38 +104,42 @@ impl House {
         let calm = mix(tones.ice, tones.deep, steps(smooth(0.1, 0.95, r), 6.0));
         let pale = mix(calm, tones.white, bright);
         let band = |dim: Rgb, full: Rgb| mix(mix(calm, dim, 0.9), full, bright);
-        let mut c = mix(calm, band(tones.dim_blue, tones.blue), within(1.0, 1.0));
-        c = mix(c, pale, within(0.83, 0.75));
-        c = mix(c, band(tones.dim_red, tones.red), within(0.62, 0.50));
+        let mut c = mix(calm, band(tones.dim_blue, tones.blue), within(1.0, EDGE));
+        c = mix(c, pale, within(0.83, 0.71));
+        c = mix(c, band(tones.dim_red, tones.red), within(0.62, 0.51));
         c = mix(c, pale, within(0.51, 0.1));
-        let gap = (p[0] - stone[0] - 0.03).hypot(p[1] - stone[1] - 0.05) - STONE_RADIUS;
-        mix(c, tones.shade, 0.35 * smooth(0.12, -0.05, gap))
+        let set = smooth(SHINE, SHINE + SET, t);
+        let gap = (p[0] - stone[0] - 0.12).hypot(p[1] - stone[1] - 0.19);
+        c = mix(c, tones.shade, 0.85 * smooth(0.42, 0.24, gap) * (1.0 - set));
+        // The picture arrives with the color, and last where the stone comes to rest.
+        let reach = smooth(0.55, 0.75, r);
+        let drawn = lerp(set, bright, reach);
+        let picture = art::at(p);
+        if drawn >= 1.0 {
+            return picture;
+        }
+        (r * self.radius < iris).then(|| picture.map_or(c, |picture| mix(c, picture, drawn)))
     }
 }
 
 /// The stone's position in house radii: in from the right, curling as it slows.
 fn stone_at(t: f32) -> Point {
     let left = 1.0 - ((t - STONE_IN) / (SHINE - STONE_IN)).clamp(0.0, 1.0);
-    [3.4 * left.powf(1.7), 0.8 * left.powf(1.2)]
+    [
+        REST[0] + 3.4 * left.powf(1.7),
+        REST[1] + 0.8 * left.powf(1.2),
+    ]
 }
 
-/// The stone seen from above, at `p` from its middle.
-fn granite(p: Point, t: f32, tones: &Tones) -> Option<Rgb> {
-    let r = p[0].hypot(p[1]) / STONE_RADIUS;
-    if r > 1.0 {
+/// The picture's stone at `p` from its middle, turning until it stops.
+fn granite(p: Point, t: f32) -> Option<Rgb> {
+    if p[0].hypot(p[1]) > STONE_RADIUS {
         return None;
     }
     let left = 1.0 - ((t - STONE_IN) / (SHINE - STONE_IN)).clamp(0.0, 1.0);
-    let (sin, cos) = (-0.5 + 3.5 * left.powf(1.5)).sin_cos();
-    let q = [
-        (p[0] * cos + p[1] * sin) / STONE_RADIUS,
-        (p[1] * cos - p[0] * sin) / STONE_RADIUS,
-    ];
-    if rounded_box(q, [0.62, 0.30], 0.30) < 0.0 {
-        return Some(mix(tones.gold, [1.0; 3], smooth(0.1, -0.15, q[1]) * 0.35));
-    }
-    // Lit from the upper left, darker where the side curves away.
-    let facing = -(p[0] + p[1]) / STONE_RADIUS * 0.7;
-    let light = 0.72 + 0.30 * facing * r - 0.22 * smooth(0.7, 1.0, r);
-    Some([light * 0.80, light * 0.87, light])
+    let (sin, cos) = (3.5 * left.powf(1.5)).sin_cos();
+    art::at([
+        REST[0] + p[0] * cos + p[1] * sin,
+        REST[1] + p[1] * cos - p[0] * sin,
+    ])
 }

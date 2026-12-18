@@ -78,7 +78,8 @@ const MAX_CARD_WIDTH: u16 = 74;
 const LOGO_WIDTH: u16 = 41;
 /// Columns the house gets beside the welcome copy when the terminal is wide enough.
 const ART_WIDTH: u16 = 36;
-const ART_MIN_HEIGHT: u16 = 24;
+const ART_HEIGHT: u16 = 18;
+const ART_MIN_HEIGHT: u16 = ART_HEIGHT + 6;
 
 /// Everything the card needs besides its border: body lines, the action bar, and
 /// which body line (if any) carries the cursor or the key editor.
@@ -141,6 +142,11 @@ pub(super) fn render(w: &Wizard, frame: &mut Frame<'_>) {
         .map(|l| first_row[l]);
     let input_row = content.input_line.map(|l| first_row[l]);
     let body_rows = body_rows.min(u16::MAX as usize) as u16;
+    let body_rows = if wide {
+        body_rows.max(ART_HEIGHT)
+    } else {
+        body_rows
+    };
     // Padding rows (below the top border, around the action bar) are dropped when the
     // terminal cannot fit the padded body, keeping the action bar and cursor row on screen.
     let pad = u16::from(body_rows.saturating_add(6) <= area.height);
@@ -238,11 +244,11 @@ pub(super) fn render(w: &Wizard, frame: &mut Frame<'_>) {
     let place = if !welcome || w.color_level < 2 || max_scroll > 0 {
         None
     } else if wide {
-        let radius = f32::from(body_height) / 2.0;
+        let radius = f32::from(ART_HEIGHT) / 2.0;
         Some(Place {
             x: f32::from(body_area.right()) + f32::from(ART_WIDTH) / 2.0 - 1.0,
             y: f32::from(inner.y) + radius,
-            radius: radius.min(f32::from(ART_WIDTH) / 4.0 - 1.0),
+            radius,
             logo,
         })
     } else if inner.right() >= logo_right + 20 {
@@ -921,6 +927,40 @@ mod tests {
                 assert!(!screen(&w, width, height).contains("Takes"));
                 w.intro.set(Some(intro::END));
                 assert_eq!(buffer(&w, width, height), settled);
+            }
+        }
+    }
+
+    #[test]
+    fn wide_welcome_rests_on_the_drawn_house_and_the_intro_ends_on_it() {
+        let mut w = all();
+        w.color_level = 3;
+        let settled = buffer(&w, 120, 32);
+        let gold = Color::Rgb(0xff, 0xeb, 0x78);
+        let drawn = |buf: &Buffer| {
+            let rows = buf.area.positions().filter(|p| buf[*p].fg == gold);
+            rows.map(|p| p.y).collect::<Vec<_>>()
+        };
+        assert!(!drawn(&settled).is_empty(), "the stone's handle");
+        let halves = |cell: &ratatui::buffer::Cell| match cell.symbol() {
+            "▀" => Some([cell.fg, cell.bg]),
+            "▄" => Some([cell.bg, cell.fg]),
+            " " => Some([cell.bg, cell.bg]),
+            _ => None,
+        };
+        w.intro.set(Some(intro::END - 0.01));
+        let last = buffer(&w, 120, 32);
+        for p in settled.area.positions() {
+            let (Some(rest), Some(moving)) = (halves(&settled[p]), halves(&last[p])) else {
+                continue;
+            };
+            for (rest, moving) in rest.into_iter().zip(moving) {
+                let (Color::Rgb(r, g, b), Color::Rgb(rr, gg, bb)) = (rest, moving) else {
+                    assert_eq!(rest, moving, "{p:?}");
+                    continue;
+                };
+                let near = |a: u8, b: u8| a.abs_diff(b) <= 8;
+                assert!(near(r, rr) && near(g, gg) && near(b, bb), "{p:?}");
             }
         }
     }

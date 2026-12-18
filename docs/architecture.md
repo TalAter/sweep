@@ -117,7 +117,8 @@ Between frames the terminal must answer a cursor query, so a slow SSH link skips
 frames instead of queueing them; colors and fades move in coarse steps to keep
 each frame small.
 Many fonts draw block characters shorter than the line, so solid areas are painted
-as cell background and the resting house picks the glyphs that show the fewest
-seams in such a font (`raster::still`). Partly covered
+as cell background. On a wide terminal the resting house is a fixed 36×18 picture
+(`intro/art.rs`) that the animated house and stone converge on; beside the logo on
+a narrow one it is scaled down and fitted to such fonts (`raster::still`). Partly covered
 cells keep the terminal's own background, which is unknown. Review
 single frames with `cargo run --example preview welcome dark 100 30 2.5`.
