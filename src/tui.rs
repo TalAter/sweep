@@ -1030,7 +1030,6 @@ pub async fn run_session(
     nerd_fonts: bool,
 ) -> Result<InstallDecision, Box<SessionError>> {
     let mut session = Session::new(start, appearance, nerd_fonts);
-    session.ui.color_level = dialog_color_level();
     run_session_inner(&mut session, provider)
         .await
         .map_err(|error| Box::new(session.failure(error)))
@@ -1244,6 +1243,9 @@ async fn run_session_inner(
 ) -> io::Result<InstallDecision> {
     #[cfg(unix)]
     let signals = SessionSignals::open()?;
+    // Asked under the signal handlers, so a signal cannot end the process mid-question
+    // with the terminal still raw.
+    session.ui.color_level = dialog_color_level();
     let mut terminal = TerminalSession::open()?;
     let mut dialog = SessionDialog {
         session,
@@ -2016,6 +2018,8 @@ fn ask_terminal() -> Option<Vec<u8>> {
         }
         let mut raw = saved;
         libc::cfmakeraw(&mut raw);
+        // Ctrl-C stays a signal while the terminal is being asked.
+        raw.c_lflag |= libc::ISIG;
         if libc::tcsetattr(fd, libc::TCSANOW, &raw) != 0 {
             return None;
         }
