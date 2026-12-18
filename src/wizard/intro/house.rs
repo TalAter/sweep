@@ -1,6 +1,6 @@
 //! The ice behind the script: a huge dim house that shrinks onto the card while a stone
 //! slides to its button, ending as the picture in `art`.
-use super::art;
+use super::art::Picture;
 use super::broom::{LAND, LEAVE, STROKES};
 use super::math::{Point, lerp, noise, smooth, steps};
 use super::raster::{Canvas, Rgb, mix, scale};
@@ -19,7 +19,8 @@ const EDGE: f32 = 0.975;
 /// After the stone stops, the picture's own stone and shadow replace the moving ones.
 const SET: f32 = 0.3;
 
-struct House {
+struct House<'a> {
+    picture: &'a Picture,
     center: Point,
     radius: f32,
     /// 0 while it fills the screen, 1 in its place on the card.
@@ -34,6 +35,7 @@ pub(super) fn draw(
     swept: Option<&[f32]>,
     stage: Point,
     place: Place,
+    picture: &Picture,
     tones: &Tones,
 ) {
     let (width, height) = (canvas.width as f32, canvas.height as f32);
@@ -41,8 +43,18 @@ pub(super) fn draw(
     let settled = k * k * k * (k * (k * 6.0 - 15.0) + 10.0);
     let target = [place.x * 2.0, place.y * 4.0];
     let grow = |from: f32, to: f32| lerp(from.ln(), to.ln(), settled).exp();
-    let radius = place.radius * 4.0;
+    // A house with no place to rest shrinks away once the stone has stopped.
+    let gone = if place.rests {
+        0.0
+    } else {
+        smooth(SHINE, super::END, t)
+    };
+    let radius = place.radius * 4.0 * (1.0 - gone);
+    if radius < 0.5 {
+        return;
+    }
     let house = House {
+        picture,
         center: std::array::from_fn(|i| lerp(stage[i], target[i], settled)),
         radius: grow((height * 0.80).max(98.0), radius),
         settled,
@@ -63,7 +75,7 @@ pub(super) fn draw(
                 (x as f32 + ox - house.center[0]) / house.radius,
                 (y as f32 + oy - house.center[1]) / house.radius,
             ];
-            let granite = granite([p[0] - stone[0], p[1] - stone[1]], t, tones.plain);
+            let granite = granite(picture, [p[0] - stone[0], p[1] - stone[1]], t);
             let sample = granite.or_else(|| house.ice(p, t, stone, iris, tones));
             if let Some(sample) = sample {
                 color = std::array::from_fn(|c| color[c] + sample[c]);
@@ -87,10 +99,9 @@ pub(super) fn draw(
         }
         *pixel = (color, 1.0);
     }
-    canvas.still = swept.is_none();
 }
 
-impl House {
+impl House<'_> {
     /// The ice at `p`, in house radii: thin dim rings out to `iris` while large, the picture
     /// once settled.
     fn ice(&self, p: Point, t: f32, stone: Point, iris: f32, tones: &Tones) -> Option<Rgb> {
@@ -115,7 +126,7 @@ impl House {
         // The picture arrives with the color, and last where the stone comes to rest.
         let reach = smooth(0.55, 0.75, r);
         let drawn = lerp(set, bright, reach);
-        let picture = art::at(p, tones.plain);
+        let picture = self.picture.at(p);
         if drawn >= 1.0 {
             return picture;
         }
@@ -133,17 +144,14 @@ fn stone_at(t: f32) -> Point {
 }
 
 /// The picture's stone at `p` from its middle, turning until it stops.
-fn granite(p: Point, t: f32, plain: bool) -> Option<Rgb> {
+fn granite(picture: &Picture, p: Point, t: f32) -> Option<Rgb> {
     if p[0].hypot(p[1]) > STONE_RADIUS {
         return None;
     }
     let left = 1.0 - ((t - STONE_IN) / (SHINE - STONE_IN)).clamp(0.0, 1.0);
     let (sin, cos) = (3.5 * left.powf(1.5)).sin_cos();
-    art::at(
-        [
-            REST[0] + p[0] * cos + p[1] * sin,
-            REST[1] + p[1] * cos - p[0] * sin,
-        ],
-        plain,
-    )
+    picture.at([
+        REST[0] + p[0] * cos + p[1] * sin,
+        REST[1] + p[1] * cos - p[0] * sin,
+    ])
 }

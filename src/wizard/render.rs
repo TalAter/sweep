@@ -76,10 +76,87 @@ const DISCLAIMER_HEAD: &str = "Sweep will route your queries through the ";
 const DISCLAIMER_TAIL: &str = " CLI instead of calling the Anthropic API directly. This is slower, and your prompts flow through Claude Code under its own terms — bring your own subscription and credentials.";
 const MAX_CARD_WIDTH: u16 = 74;
 const LOGO_WIDTH: u16 = 41;
-/// Columns the house gets beside the welcome copy when the terminal is wide enough.
-const ART_WIDTH: u16 = 36;
-const ART_HEIGHT: u16 = 18;
-const ART_MIN_HEIGHT: u16 = ART_HEIGHT + 6;
+
+/// The house beside the welcome copy, at the largest size the terminal has room for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Art {
+    /// Beside the logo on a card of the usual width.
+    Compact,
+    /// In its own columns to the right of the copy.
+    House,
+    /// Twice the size, beside a logo twice the size.
+    Grand,
+}
+impl Art {
+    fn fitting(area: Rect) -> Option<Self> {
+        let fits = |art: Art| {
+            let (columns, rows) = art.size();
+            let columns = if art == Art::Compact { 0 } else { columns };
+            area.width >= art.card_width() + columns + 4 && area.height >= rows + 6
+        };
+        [Art::Grand, Art::House, Art::Compact]
+            .into_iter()
+            .find(|art| fits(*art))
+    }
+    fn size(self) -> (u16, u16) {
+        match self {
+            Art::Compact => (24, 12),
+            Art::House => (36, 18),
+            Art::Grand => (72, 36),
+        }
+    }
+    /// The card's width before the house gets columns of its own.
+    fn card_width(self) -> u16 {
+        match self {
+            Art::Grand => 2 * LOGO_WIDTH + 14,
+            _ => MAX_CARD_WIDTH,
+        }
+    }
+}
+
+/// The logo at twice the size. Blocks double. The outline keeps its weight and its distance
+/// from the letters, so it is redrawn along the larger letters: every stroke stays against
+/// the block it shadows and is lengthened to reach the next one.
+fn enlarged(logo: &[&str]) -> Vec<String> {
+    let width = logo
+        .iter()
+        .map(|row| row.chars().count())
+        .max()
+        .unwrap_or(0);
+    let mut cells = vec![vec![' '; width * 2]; logo.len() * 2];
+    for (row, line) in logo.iter().enumerate() {
+        for (col, ch) in line.chars().enumerate() {
+            let (x, y) = (col * 2, row * 2);
+            let (down, right) = match ch {
+                ' ' => continue,
+                '█' => {
+                    cells[y][x..x + 2].fill('█');
+                    cells[y + 1][x..x + 2].fill('█');
+                    continue;
+                }
+                '║' | '╗' => (true, false),
+                '═' | '╚' => (false, true),
+                '╔' => (true, true),
+                _ => (false, false),
+            };
+            cells[y][x] = ch;
+            if down {
+                cells[y + 1][x] = '║';
+            }
+            if right {
+                cells[y][x + 1] = '═';
+            }
+        }
+    }
+    let mut rows: Vec<String> = cells
+        .into_iter()
+        .map(|row| row.into_iter().collect::<String>().trim_end().to_string())
+        .collect();
+    while rows.last().is_some_and(String::is_empty) {
+        rows.pop();
+    }
+    rows
+}
 
 /// Everything the card needs besides its border: body lines, the action bar, and
 /// which body line (if any) carries the cursor or the key editor.
@@ -114,17 +191,24 @@ pub(super) fn render(w: &Wizard, frame: &mut Frame<'_>) {
     } = tui::palette(w.appearance);
     let wp = wizard_palette(w.appearance);
     let welcome = w.screen == Screen::Welcome;
-    let wide = welcome
-        && w.color_level >= 2
-        && area.width >= MAX_CARD_WIDTH + ART_WIDTH + 4
-        && area.height >= ART_MIN_HEIGHT;
-    let art_width = if wide { ART_WIDTH } else { 0 };
-    let width = (MAX_CARD_WIDTH + art_width).min(area.width - 4);
+    // Below 256 colors the house is unreadable.
+    let art = (welcome && w.color_level >= 2)
+        .then(|| Art::fitting(area))
+        .flatten();
+    // The smallest house only reads where a cell can hold two pixels; elsewhere it plays
+    // its part in the intro and leaves.
+    let rests = art.is_some_and(|art| art != Art::Compact || w.exact_blocks);
+    let (art_columns, art_rows) = art.filter(|_| rests).map_or((0, 0), Art::size);
+    let (card, beside) = match art {
+        Some(Art::Compact) if rests => (MAX_CARD_WIDTH, art_columns + 1),
+        Some(art) => (art.card_width() + art_columns, art_columns),
+        None => (MAX_CARD_WIDTH, 0),
+    };
+    let width = card.min(area.width - 4);
     let content_width = width - 4;
-    let mut content = content(w, content_width, &wp);
-    let body_width = content_width
-        .saturating_sub(content.indent + art_width)
-        .max(1);
+    let grand = art == Some(Art::Grand);
+    let mut content = content(w, content_width, &wp, grand);
+    let body_width = content_width.saturating_sub(content.indent + beside).max(1);
     // Scrolling and the editor row work in wrapped visual rows, not logical lines;
     // `first_row[i]` is the visual row where logical line `i` starts.
     let mut first_row = Vec::with_capacity(content.lines.len() + 1);
@@ -145,12 +229,8 @@ pub(super) fn render(w: &Wizard, frame: &mut Frame<'_>) {
     // Beside the house the copy sits level with it rather than at the top of the card.
     let blank = |line: &&Line| line.width() == 0;
     let trailing = content.lines.iter().rev().take_while(blank).count() as u16;
-    let drop = if wide {
-        ART_HEIGHT.saturating_sub(body_rows - trailing) / 2
-    } else {
-        0
-    };
-    let body_rows = body_rows.max(if wide { ART_HEIGHT } else { 0 });
+    let drop = art_rows.saturating_sub(body_rows - trailing) / 2;
+    let body_rows = body_rows.max(art_rows);
     // Padding rows (below the top border, around the action bar) are dropped when the
     // terminal cannot fit the padded body, keeping the action bar and cursor row on screen.
     let pad = u16::from(body_rows.saturating_add(6) <= area.height);
@@ -244,32 +324,23 @@ pub(super) fn render(w: &Wizard, frame: &mut Frame<'_>) {
             Rect::new(inner.x + 3, action_y, content_width.saturating_sub(3), 1),
         );
     }
-    // Below 256 colors the house is unreadable, and it must never crowd out text.
-    let logo_right = body_area.x + LOGO_WIDTH;
+    let scale = if grand { 2.0 } else { 1.0 };
     let logo = (
-        f32::from(body_area.x) + f32::from(LOGO_WIDTH) / 2.0,
-        f32::from(body_area.y) + LOGO.len() as f32 / 2.0,
+        f32::from(body_area.x) + f32::from(LOGO_WIDTH) / 2.0 * scale,
+        f32::from(body_area.y) + LOGO.len() as f32 / 2.0 * scale,
     );
-    let place = if !welcome || w.color_level < 2 || max_scroll > 0 {
-        None
-    } else if wide {
-        let radius = f32::from(ART_HEIGHT) / 2.0;
-        Some(Place {
-            x: f32::from(body_area.right()) + f32::from(ART_WIDTH) / 2.0 - 1.0,
-            y: f32::from(inner.y) + radius,
-            radius,
+    // The house must never crowd out text.
+    let place = art.filter(|_| max_scroll == 0).map(|art| {
+        let (columns, rows) = art.size();
+        let top = inner.y + body_height.saturating_sub(rows) / 2;
+        Place {
+            x: f32::from(inner.right()) - 1.0 - f32::from(columns) / 2.0,
+            y: f32::from(top) + f32::from(rows) / 2.0,
+            radius: f32::from(rows) / 2.0,
             logo,
-        })
-    } else if inner.right() >= logo_right + 20 {
-        Some(Place {
-            x: f32::from(logo_right + inner.right()) / 2.0,
-            y: f32::from(inner.y) + 4.0,
-            radius: 4.0,
-            logo,
-        })
-    } else {
-        None
-    };
+            rests,
+        }
+    });
     match place {
         Some(place) => intro::draw(
             frame.buffer_mut(),
@@ -344,7 +415,7 @@ fn action_bar(
     Line::from(spans)
 }
 
-fn content(w: &Wizard, width: u16, wp: &WizardPalette) -> Content {
+fn content(w: &Wizard, width: u16, wp: &WizardPalette, grand: bool) -> Content {
     let Palette {
         body, supporting, ..
     } = tui::palette(w.appearance);
@@ -367,11 +438,17 @@ fn content(w: &Wizard, width: u16, wp: &WizardPalette) -> Content {
     match w.screen {
         Screen::Welcome => {
             content.indent = 3;
-            for (i, row) in LOGO.iter().enumerate() {
-                let fg = tui::gradient(wp.logo.0, wp.logo.1, i as u16, LOGO.len() as u16 - 1);
+            let logo = if grand {
+                enlarged(&LOGO)
+            } else {
+                LOGO.map(String::from).to_vec()
+            };
+            let last = logo.len() as u16 - 1;
+            for (i, row) in logo.into_iter().enumerate() {
+                let fg = tui::gradient(wp.logo.0, wp.logo.1, i as u16, last);
                 content
                     .lines
-                    .push(Line::styled(*row, Style::default().fg(fg).bold()));
+                    .push(Line::styled(row, Style::default().fg(fg).bold()));
             }
             let brew = Span::styled("brew", Style::default().fg(wp.gold).bold());
             let text = |s: &'static str| Span::styled(s, Style::default().fg(body));
@@ -939,6 +1016,52 @@ mod tests {
                 assert_eq!(buffer(&w, width, height), settled);
             }
         }
+    }
+
+    #[test]
+    fn large_terminals_get_the_logo_and_house_at_twice_the_size() {
+        let mut w = all();
+        w.color_level = 3;
+        let buf = buffer(&w, 180, 46);
+        let lines = rows(&buf);
+        // The outline is redrawn along the larger letters, not doubled.
+        assert!(lines.iter().any(|r| r.contains("╔═════════╝")));
+        assert!(lines.iter().any(|r| r.contains("╚═════════════╝")));
+        assert!(!lines.iter().any(|r| r.contains("╗╗") || r.contains("║║")));
+        let house = |buf: &Buffer| {
+            let painted = |p: &ratatui::layout::Position| buf[*p].bg != Color::Reset;
+            let columns: Vec<u16> = buf.area.positions().filter(painted).map(|p| p.x).collect();
+            columns.iter().max().unwrap() - columns.iter().min().unwrap()
+        };
+        assert!(house(&buf) > 100, "logo and a 72-column house");
+        // Where blocks leave gaps, every pixel of the usual picture is a whole cell.
+        let halves = |buf: &Buffer| {
+            let half = |c: &&ratatui::buffer::Cell| matches!(c.symbol(), "▀" | "▄");
+            buf.content.iter().filter(half).count()
+        };
+        assert!(halves(&buf) > 0);
+        w.exact_blocks = false;
+        assert_eq!(halves(&buffer(&w, 180, 46)), 0);
+    }
+
+    #[test]
+    fn small_terminals_keep_the_house_only_where_cells_can_split() {
+        let mut w = all();
+        w.color_level = 3;
+        let wrapped = "Quick one-time setup — pick your AI provider and a couple of";
+        let split = screen(&w, 80, 24);
+        assert!(split.contains('▀'), "the small picture");
+        assert!(!split.contains(wrapped), "copy wraps beside it");
+        w.exact_blocks = false;
+        let plain = screen(&w, 80, 24);
+        assert!(!plain.contains('▀') && plain.contains(wrapped));
+        // It still takes part in the intro, then leaves.
+        w.intro.set(Some(4.6));
+        let playing = buffer(&w, 80, 24);
+        w.intro.set(Some(intro::END));
+        let settled = buffer(&w, 80, 24);
+        assert_ne!(playing, settled);
+        assert_eq!(text(&settled), plain);
     }
 
     #[test]

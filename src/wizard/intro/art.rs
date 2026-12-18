@@ -1,48 +1,155 @@
-//! The house and its stone as they rest on the welcome card: a hand-tuned picture, one
+//! The house and its stone as they rest on the welcome card: hand-tuned pictures, one
 //! color per half cell.
 use super::math::Point;
 use super::raster::{Rgb, color, hex};
 use ratatui::buffer::Buffer;
 use std::sync::LazyLock;
 
-/// Pixels across and down; the picture is half as many rows tall.
-pub(super) const SIZE: usize = 36;
+/// A square picture. It is as many columns wide as it has pixels a side, and half as many
+/// rows tall.
+pub(super) struct Picture {
+    size: usize,
+    pixels: Vec<Option<Rgb>>,
+}
 
-static PIXELS: LazyLock<Vec<Option<Rgb>>> = LazyLock::new(|| {
-    let pixel = |row: &str, x: usize| u32::from_str_radix(&row[x * 6..x * 6 + 6], 16).ok();
-    let row = |row: &&str| {
-        (0..SIZE)
-            .map(|x| pixel(row, x).map(hex))
-            .collect::<Vec<_>>()
-    };
-    ROWS.iter().flat_map(row).collect()
+struct Set {
+    grained: Picture,
+    plain: Picture,
+}
+
+static COMPACT_SET: LazyLock<Set> = LazyLock::new(|| Set::new(Picture::parse(&COMPACT)));
+static HOUSE_SET: LazyLock<Set> = LazyLock::new(|| Set::new(Picture::parse(&HOUSE)));
+static DOUBLE_SET: LazyLock<Set> = LazyLock::new(|| Set {
+    grained: HOUSE_SET.grained.doubled(),
+    plain: HOUSE_SET.plain.doubled(),
+});
+/// The house redrawn with twice the detail, for where it is shown at twice the size.
+static FINE: LazyLock<Picture> = LazyLock::new(|| {
+    let rows: Vec<&str> = include_str!("house72.txt").lines().collect();
+    Picture::parse(&rows)
 });
 
-/// The picture without its grain: each pixel becomes the average of every pixel like it,
-/// repeated until like pixels agree. Rounded to 256 colors, the grain would turn into
-/// speckles of unrelated colors.
-static PLAIN: LazyLock<Vec<Option<Rgb>>> = LazyLock::new(|| {
-    let merge = |pixels: Vec<Option<Rgb>>| -> Vec<Option<Rgb>> {
-        let average = |own: &Option<Rgb>| {
-            let alike = pixels
-                .iter()
-                .flatten()
-                .filter(|c| far(Some(**c), *own) < 0.03);
-            let (sum, count) = alike.fold(([0.0; 3], 0.0), |(sum, count), c| {
-                (std::array::from_fn(|k| sum[k] + c[k]), count + 1.0)
-            });
-            own.map(|_| sum.map(|v: f32| v / count))
+/// The picture for a house `columns` wide, if one is drawn at that size. `plain` drops the
+/// grain, for terminals short of 24-bit color. `split` says cells can hold two pixels, which
+/// the finest picture needs; without it the house is enlarged so each pixel fills a cell.
+pub(super) fn picture(columns: usize, plain: bool, split: bool) -> Option<&'static Picture> {
+    let set = match columns {
+        24 => &*COMPACT_SET,
+        36 => &*HOUSE_SET,
+        72 if split && !plain => return Some(&FINE),
+        72 => &*DOUBLE_SET,
+        _ => return None,
+    };
+    Some(if plain { &set.plain } else { &set.grained })
+}
+
+impl Set {
+    fn new(grained: Picture) -> Self {
+        Self {
+            plain: grained.merged(),
+            grained,
+        }
+    }
+}
+
+impl Picture {
+    /// Rows of `RRGGBB` per pixel; dots leave the card showing.
+    fn parse(rows: &[&str]) -> Self {
+        let pixel = |row: &str, x: usize| u32::from_str_radix(&row[x * 6..x * 6 + 6], 16).ok();
+        let size = rows.len();
+        let cells = rows
+            .iter()
+            .flat_map(|row| (0..size).map(move |x| pixel(row, x)));
+        Self {
+            size,
+            pixels: cells.map(|c| c.map(hex)).collect(),
+        }
+    }
+
+    /// Without the grain: each pixel becomes the average of every pixel like it, repeated
+    /// until like pixels agree. Rounded to 256 colors, the grain would turn into speckles
+    /// of unrelated colors.
+    fn merged(&self) -> Self {
+        let merge = |pixels: Vec<Option<Rgb>>| -> Vec<Option<Rgb>> {
+            let average = |own: &Option<Rgb>| {
+                let alike = pixels
+                    .iter()
+                    .flatten()
+                    .filter(|c| far(Some(**c), *own) < 0.03);
+                let (sum, count) = alike.fold(([0.0; 3], 0.0), |(sum, count), c| {
+                    (std::array::from_fn(|k| sum[k] + c[k]), count + 1.0)
+                });
+                own.map(|_| sum.map(|v: f32| v / count))
+            };
+            pixels.iter().map(average).collect()
         };
-        pixels.iter().map(average).collect()
-    };
-    (0..4).fold(PIXELS.clone(), |pixels, _| merge(pixels))
-});
+        Self {
+            size: self.size,
+            pixels: (0..4).fold(self.pixels.clone(), |pixels, _| merge(pixels)),
+        }
+    }
 
-fn lookup(pixels: &[Option<Rgb>], x: i32, y: i32) -> Option<Rgb> {
-    let inside = (0..SIZE as i32).contains(&x) && (0..SIZE as i32).contains(&y);
-    inside
-        .then(|| pixels[y as usize * SIZE + x as usize])
-        .flatten()
+    /// Every pixel as a block of four: at twice the size each pixel fills a whole cell.
+    fn doubled(&self) -> Self {
+        let size = self.size * 2;
+        let pixel = |i: usize| self.pixels[i / size / 2 * self.size + i % size / 2];
+        Self {
+            size,
+            pixels: (0..size * size).map(pixel).collect(),
+        }
+    }
+
+    fn pixel(&self, x: i32, y: i32) -> Option<Rgb> {
+        let inside = (0..self.size as i32).contains(&x) && (0..self.size as i32).contains(&y);
+        inside
+            .then(|| self.pixels[y as usize * self.size + x as usize])
+            .flatten()
+    }
+
+    /// The pixel at `p`, in house radii from the picture's middle.
+    pub(super) fn at(&self, p: Point) -> Option<Rgb> {
+        let half = self.size as f32 / 2.0;
+        self.pixel(
+            (half + p[0] * half).floor() as i32,
+            (half + p[1] * half).floor() as i32,
+        )
+    }
+
+    /// Draws the picture with its corner at a cell. With `split`, a cell whose two pixels
+    /// differ is a half block over a background; which half is the block is chosen for
+    /// fonts that draw blocks shorter than the line, where a strip of background shows
+    /// above an upper block and below a lower one. Without it, each cell covered by two
+    /// pixels is filled with their average, which no font can break up.
+    pub(super) fn print(&self, buf: &mut Buffer, left: u16, top: u16, split: bool) {
+        for y in (0..self.size as i32).step_by(2) {
+            for x in 0..self.size as i32 {
+                let (upper, lower) = (self.pixel(x, y), self.pixel(x, y + 1));
+                let position = (left + x as u16, top + y as u16 / 2);
+                if !buf.area.contains(position.into()) {
+                    continue;
+                }
+                let cell = &mut buf[position];
+                if !split || upper == lower {
+                    if let (Some(upper), Some(lower)) = (upper, lower) {
+                        let both = std::array::from_fn(|k| (upper[k] + lower[k]) / 2.0);
+                        cell.set_char(' ').set_bg(color(both));
+                    }
+                    continue;
+                }
+                let behind = cell.bg;
+                let paint = |c: Option<Rgb>| c.map_or(behind, color);
+                // The strip belongs to the other half; it shows least against the pixel it
+                // touches in the next line when those match.
+                let above = far(lower, self.pixel(x, y - 1)).min(far(lower, upper));
+                let below = far(upper, self.pixel(x, y + 2)).min(far(upper, lower));
+                if upper.is_some() && (lower.is_none() || above <= below) {
+                    cell.set_char('▀').set_fg(paint(upper)).set_bg(paint(lower));
+                } else {
+                    cell.set_char('▄').set_fg(paint(lower)).set_bg(paint(upper));
+                }
+            }
+        }
+    }
 }
 
 /// How unlike two pixels are; bare background is unlike any color.
@@ -54,60 +161,34 @@ fn far(a: Option<Rgb>, b: Option<Rgb>) -> f32 {
     }
 }
 
-/// The pixel at `p`, in house radii from the picture's middle; `plain` drops the grain.
-pub(super) fn at(p: Point, plain: bool) -> Option<Rgb> {
-    let half = SIZE as f32 / 2.0;
-    lookup(
-        if plain { &PLAIN } else { &PIXELS },
-        (half + p[0] * half).floor() as i32,
-        (half + p[1] * half).floor() as i32,
-    )
-}
+const COMPACT: [&str; 24] = [
+    "................................................................................................................................................",
+    "................................................2163d12265d61f5dc41f5ec72163d21f5cc42163d31f5ec7................................................",
+    "....................................2161ce1e5bc02161ce1f5dc4205fc82266d91f5ec62162d02164d32060cb205fc92060ca1f5cc3..............................",
+    "..............................1e5bc11f5cc32060cb1f5ec71e5bc12060ca1e5abf2162cf1f5dc41f5bc12162cf2060cb2265d62267da1f5cc2........................",
+    "........................2164d42264d52163d22264d42368dcacc6dbb5cfe4b7d2e7a4bdd1b4cfe3b8d3e7b3cee22368db2265d52265d6205ec7205fca..................",
+    "..................2060cb2061cd2164d31f5cc31e5abfa8c2d6b0cadea9c2d6a9c2d6a3bcd0aec8dcb7d2e7bad5e9aec8dc2061cc1f5cc32266d71e5bc02266d8............",
+    "............2060cc2267db205fc92267dbabc5dab8d3e7b4cee3adc7dbabc5d9b7d2e6b5cfe3b5cfe39fb7cba9c3d6b0cadea3bbcf1e5abf2267db1e5abe1f5ec62163d2......",
+    "............2060cb2267db1f5ec62267d9a8c1d5b2cde1a3bcd0a9c3d7c1374dbc374cce3a4fc1374cc0374cb4cfe3abc4d8a3bcd0b5d0e52163d22061cd1f5dc62266d7......",
+    "......1f5ec72061ce1f5cc21f5cc3b1cbe0a2bbcfb0cadebb364bbc374cae3348b332474d6b8ea12e42b93349c3364baec8dcb7d2e7b3cde2a4bed2205fc82060cc1e5abe1f5dc6",
+    "......1e5bc01e5bc12061cda9c3d8b3cde19fb8cba3bccfcf394fc8384d57789e527196476486425d7e37506e9a2d42b53449bad5e9b5d0e4b5d0e42162d0205fc82265d52060cc",
+    "2266d91e5bc12162d0205fc8b8d3e7b0cadeabc5d9ba364bb8334857789ec1d8f0afc5dcfbe171f6d367909eab273c5783283cb43348b5d0e4a5bed1afc9de1f5dc5205ec72163d2",
+    "2164d32266d72266d81f5cc2b9d4e9b6d1e5d03a50bf374c8f2a3e52719695a9c1ffeb78f6d469fadd8cf1d2856f79887b2539952b40aac4d8a9c2d6b5cfe4205ec71e5abe2266d9",
+    "1f5ec62267db205fc81f5ec6a1bacebad5eac3384daf33484d6b8e476486fde285feecadffcf68e3a0398d33067a40280d1b2f71233796adc19eb6caa7c1d52162ce1f5dc41f5dc5",
+    "1f5dc42060cb205fc92163d2b3cee2b0cadfc8384dbc354a651f33425d7effecacffd372b3631d8d3306be651e425169391528632033a0b9cda7c0d4a3bcd02162cf1f5dc52163d2",
+    "2163d22265d62164d31f5dc5b0cadea5bed2abc5d9b9344971223637506e8a3b148c3509da8a34d57c2a2c3a51071527371528611f3399b1c4a2bbcf9fb7cc1f5cc32164d32267da",
+    "2061cd205fca1e5abf1f5cc3b3cee3a8c2d5b5cfe4af334871233741172a273c576d7f934a597133415807152706132542172b7a25399eb6c9a3bbcf2164d32265d61f5dc42162ce",
+    "......2060cb2061cd1f5cc32266d9b9d5e9b8d3e8a2bace992d427925392b1225100b1e0d1b2f01081a100b1d2a12245d6e81889db19eb5c8b6d1e62265d61e5abe1f5dc62267da",
+    "......2060cb205fca1e5bc12162d0b7d2e7acc6daa7c1d495acc0962c40541c2f3815281f0f221c0e21381528571c307c91a497aec1b0cadea1bace2061cd2061cd1f5ec62368db",
+    "............2267db2163d12163d11e5abfa4bdd2b8d3e8b4cfe39fb7cb8196aa718598697c8f7184987386997d92a59ab2c6a9c3d62162cf2060cc205ec72267da1f5dc6......",
+    "............1f5dc42060cb1f5ec71e5abf1f5cc3a2bbd0b1cbdfa5bed29bb3c78da4b8899fb295acc091a7baa7c1d5a6bfd3b3cee22162d02163d21e59bd2060cc............",
+    "........................2267da2060cc2162cf1e5abf1f5cc3aac4d8aec8dcafc9dea4bdd1a4bed2bad5eab7d2e71e59bd1e5bbf205fca1f5dc52060ca..................",
+    "........................2163d22266d82265d62060cb2368dc2163d12264d42164d32060cb2163d11f5cc2205fc92161ce2061cc1f5cc22267da........................",
+    "....................................2060cc2266d82266d82163d21f5cc32264d42162cf2264d42265d71f5ec72266d91f5dc41e5abf..............................",
+    "..........................................2163d12164d31f5cc22162cf2265d52164d31e5abf1e5abf1f5bc11f5dc41e5abf....................................",
+];
 
-/// Draws the picture with its corner at a cell. With `split`, each cell is a half block
-/// over a background; which half is the block is chosen for fonts that draw blocks shorter
-/// than the line, where a strip of background shows above an upper block and below a lower
-/// one. Without it, each cell covered by two pixels is filled with their average, which no
-/// font can break up.
-pub(super) fn print(buf: &mut Buffer, left: u16, top: u16, plain: bool, split: bool) {
-    let pixels: &[Option<Rgb>] = if plain { &PLAIN } else { &PIXELS };
-    let pixel = |x: i32, y: i32| lookup(pixels, x, y);
-    for y in (0..SIZE as i32).step_by(2) {
-        for x in 0..SIZE as i32 {
-            let (upper, lower) = (pixel(x, y), pixel(x, y + 1));
-            let position = (left + x as u16, top + y as u16 / 2);
-            if !buf.area.contains(position.into()) {
-                continue;
-            }
-            let cell = &mut buf[position];
-            if !split {
-                if let (Some(upper), Some(lower)) = (upper, lower) {
-                    let both = std::array::from_fn(|k| (upper[k] + lower[k]) / 2.0);
-                    cell.set_char(' ').set_bg(color(both));
-                }
-                continue;
-            }
-            let behind = cell.bg;
-            let paint = |c: Option<Rgb>| c.map_or(behind, color);
-            // The strip belongs to the other half; it shows least against the pixel it
-            // touches in the next line when those match.
-            let above = far(lower, pixel(x, y - 1)).min(far(lower, upper));
-            let below = far(upper, pixel(x, y + 2)).min(far(upper, lower));
-            match (upper, lower) {
-                (None, None) => continue,
-                (Some(_), _) if lower.is_none() || above <= below => {
-                    cell.set_char('▀').set_fg(paint(upper)).set_bg(paint(lower));
-                }
-                _ => {
-                    cell.set_char('▄').set_fg(paint(lower)).set_bg(paint(upper));
-                }
-            }
-        }
-    }
-}
-
-/// `RRGGBB` per pixel; dots leave the card showing.
-const ROWS: [&str; SIZE] = [
+const HOUSE: [&str; 36] = [
     "........................................................................................................................................................................................................................",
     "........................................................................2163d12265d62265d71f5dc41f5ec72265d72163d21f5cc42266d72163d31f5ec72163d2........................................................................",
     "............................................................2162d11f5cc22163d12266d92060cc2161ce2162d02162d02266d92162cf2265d52267db1e5abf1e5bc02265d61e5abf............................................................",
@@ -154,7 +235,9 @@ mod tests {
     #[test]
     fn without_split_cells_every_cell_is_one_color_or_untouched() {
         let mut buf = Buffer::empty(Rect::new(0, 0, 36, 18));
-        print(&mut buf, 0, 0, false, false);
+        picture(36, false, false)
+            .unwrap()
+            .print(&mut buf, 0, 0, false);
         assert!(buf.content.iter().all(|cell| cell.symbol() == " "));
         // The middle is filled; the outline's half-covered cells are left to the card.
         assert_ne!(buf[(18, 9)].bg, Color::Reset);
@@ -164,24 +247,35 @@ mod tests {
 
     #[test]
     fn every_pixel_is_printed_as_half_of_a_cell() {
-        let mut buf = Buffer::empty(Rect::new(0, 0, 40, 20));
-        print(&mut buf, 2, 1, false, true);
-        for (i, expected) in PIXELS.iter().enumerate() {
-            let (x, y) = (i % SIZE, i / SIZE);
-            let cell = &buf[(2 + x as u16, 1 + y as u16 / 2)];
-            let upper = cell.symbol() == "▀";
-            let shown = if upper == (y % 2 == 0) {
-                cell.fg
-            } else {
-                cell.bg
-            };
-            let blank = cell.symbol() == " ";
-            let expected = expected.map_or(Color::Reset, color);
-            assert_eq!(
-                if blank { Color::Reset } else { shown },
-                expected,
-                "{x},{y}"
-            );
+        for columns in [24, 36, 72] {
+            let picture = picture(columns, false, true).unwrap();
+            let mut buf = Buffer::empty(Rect::new(0, 0, 76, 38));
+            picture.print(&mut buf, 2, 1, true);
+            for (i, expected) in picture.pixels.iter().enumerate() {
+                let (x, y) = (i % picture.size, i / picture.size);
+                let cell = &buf[(2 + x as u16, 1 + y as u16 / 2)];
+                let shown = match cell.symbol() {
+                    "▀" if y % 2 == 0 => cell.fg,
+                    "▄" if y % 2 == 1 => cell.fg,
+                    _ => cell.bg,
+                };
+                // Equal halves share one cell color.
+                let expected = expected.map_or(Color::Reset, color);
+                assert_eq!(shown, expected, "{columns}: {x},{y}");
+            }
         }
+    }
+
+    #[test]
+    fn at_twice_the_size_every_pixel_is_a_whole_cell() {
+        let mut buf = Buffer::empty(Rect::new(0, 0, 72, 36));
+        picture(72, false, false)
+            .unwrap()
+            .print(&mut buf, 0, 0, true);
+        assert!(buf.content.iter().all(|cell| cell.symbol() == " "));
+        let house = picture(36, false, true).unwrap();
+        let expected = house.pixel(18, 9).map(color).unwrap();
+        assert_eq!(buf[(36, 9)].bg, expected);
+        assert_eq!(buf[(37, 9)].bg, expected);
     }
 }

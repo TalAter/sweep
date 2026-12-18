@@ -31,6 +31,8 @@ pub(super) struct Place {
     pub y: f32,
     pub radius: f32,
     pub logo: (f32, f32),
+    /// Whether the house stays on the card once the intro is over.
+    pub rests: bool,
 }
 
 struct Tones {
@@ -48,8 +50,6 @@ struct Tones {
     gold: Rgb,
     shade: Rgb,
     shadow: f32,
-    /// Fewer than 24-bit colors: the picture is drawn without its grain.
-    plain: bool,
     /// A guess at the terminal's background, only used to fade text toward it.
     ground: Rgb,
 }
@@ -88,7 +88,6 @@ fn tones(light: bool, limited: bool) -> Tones {
         gold: hex(0xf5ba4a),
         shade,
         shadow: if light { 0.45 } else { 0.62 },
-        plain: limited,
         ground,
     }
 }
@@ -115,24 +114,24 @@ pub(super) fn draw(
         ),
         ..place
     };
-    let mut canvas = Canvas::new(area.width, area.height);
+    // The card only makes room for a house at a size it has a picture for.
+    let columns = (place.radius * 4.0) as usize;
+    let Some(picture) = art::picture(columns, color_level < 3, exact_blocks) else {
+        return;
+    };
     let Some(t) = elapsed.filter(|t| *t < END) else {
-        if place.radius * 4.0 == art::SIZE as f32 {
-            let half = art::SIZE as f32 / 2.0;
-            let corner = (place.x - half, place.y - half / 2.0);
-            art::print(
+        if place.rests {
+            let corner = (place.x - place.radius * 2.0, place.y - place.radius);
+            picture.print(
                 buf,
                 area.x + corner.0 as u16,
                 area.y + corner.1 as u16,
-                tones.plain,
                 exact_blocks,
             );
-        } else {
-            house::draw(&mut canvas, END, None, [0.0; 2], place, &tones);
-            compose(buf, area, &canvas, &[], |_| true, false);
         }
         return;
     };
+    let mut canvas = Canvas::new(area.width, area.height);
     let path = broom::Path::new(&canvas);
     let swept = path.swept(&canvas);
     // Midway between the logo and the middle of the screen, so the rings frame both.
@@ -140,7 +139,15 @@ pub(super) fn draw(
         place.logo.0 * 2.0,
         (place.logo.1 * 4.0 + path.height * 0.5) / 2.0,
     ];
-    house::draw(&mut canvas, t, Some(&swept[..]), stage, place, &tones);
+    house::draw(
+        &mut canvas,
+        t,
+        Some(&swept[..]),
+        stage,
+        place,
+        picture,
+        &tones,
+    );
     // Once the house has its final size it is drawn as it will rest.
     canvas.whole = !exact_blocks && t >= house::SETTLED;
     let mut frame = Frame {

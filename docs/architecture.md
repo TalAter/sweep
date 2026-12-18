@@ -120,10 +120,13 @@ Between frames the terminal must answer a cursor query, so a slow SSH link skips
 frames instead of queueing them; colors and fades move in coarse steps to keep
 each frame small.
 Many fonts draw block characters shorter than the line, so solid areas are painted
-as cell background. On a wide terminal the resting house is a fixed 36×18 picture
-(`intro/art.rs`) that the animated house and stone converge on. It splits each
-cell into two pixels only in terminals known to draw block characters themselves;
-elsewhere each cell is one color, and below 24-bit color it loses its grain; beside the logo on
-a narrow one it is scaled down and fitted to such fonts (`raster::still`). Partly covered
+as cell background. The resting house is a fixed picture (`intro/art.rs`) that the
+animated house and stone converge on, at the largest of three sizes the terminal
+fits: 24×12 beside the logo, 36×18 in its own columns, or 72×36 beside a logo
+redrawn at twice the size. A cell holds two pixels only in terminals known to draw
+block characters themselves. Elsewhere each cell is one color: the largest size
+shows the 36×18 picture with a cell per pixel, the middle one averages pixel
+pairs, and the smallest house leaves once the intro ends. Below 24-bit color the
+pictures lose their grain. Partly covered
 cells keep the terminal's own background, which is unknown. Review
 single frames with `cargo run --example preview welcome dark 100 30 2.5`.
