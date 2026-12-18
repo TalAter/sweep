@@ -3,7 +3,7 @@
 use super::art::Picture;
 use super::broom::{LAND, LEAVE, STROKES};
 use super::math::{Point, lerp, noise, smooth, steps};
-use super::raster::{Canvas, Rgb, mix, scale};
+use super::raster::{Canvas, Rgb, hex, mix, scale};
 use super::{Place, SHINE, Tones};
 
 /// When the house shrinks into the card, and when the stone slides in to rest at `SHINE`.
@@ -16,6 +16,14 @@ const STONE_RADIUS: f32 = 0.31;
 const REST: Point = [-0.01, 0.0];
 const MIDDLE: Point = [0.0, 0.028];
 const EDGE: f32 = 0.975;
+/// How far out the picture's white and red rings reach.
+const WHITE: f32 = 0.719;
+const RED: f32 = 0.488;
+/// The shadow the picture's stone casts: its middle from the stone's, the distances at
+/// which it is full and gone, and its color.
+const CAST_FROM: Point = [0.04, 0.11];
+const CAST: (f32, f32) = (0.232, 0.494);
+const CAST_COLOR: u32 = 0x01081a;
 /// After the stone stops, the picture's own stone and shadow replace the moving ones.
 const SET: f32 = 0.3;
 
@@ -117,12 +125,18 @@ impl House<'_> {
         let pale = mix(calm, tones.white, bright);
         let band = |dim: Rgb, full: Rgb| mix(mix(calm, dim, 0.9), full, bright);
         let mut c = mix(calm, band(tones.dim_blue, tones.blue), within(1.0, EDGE));
-        c = mix(c, pale, within(0.83, 0.71));
-        c = mix(c, band(tones.dim_red, tones.red), within(0.62, 0.51));
-        c = mix(c, pale, within(0.51, 0.1));
+        c = mix(c, pale, within(0.83, WHITE));
+        c = mix(c, band(tones.dim_red, tones.red), within(0.62, RED));
+        c = mix(c, pale, within(RED, 0.1));
         let set = smooth(SHINE, SHINE + SET, t);
-        let gap = (p[0] - stone[0] - 0.12).hypot(p[1] - stone[1] - 0.19);
-        c = mix(c, tones.shade, 0.85 * smooth(0.42, 0.24, gap) * (1.0 - set));
+        // A small drop shadow while the stone travels deepens into the picture's as it
+        // nears its rest, so nothing changes once it stops.
+        let from = |dx: f32, dy: f32| (p[0] - stone[0] - dx).hypot(p[1] - stone[1] - dy);
+        let near = smooth(0.9, 0.0, (stone[0] - REST[0]).hypot(stone[1] - REST[1]));
+        let travelling = 0.85 * smooth(0.42, 0.24, from(0.12, 0.19));
+        let resting = smooth(CAST.1, CAST.0, from(CAST_FROM[0], CAST_FROM[1]));
+        let shade = mix(tones.shade, hex(CAST_COLOR), near);
+        c = mix(c, shade, lerp(travelling, resting, near));
         // The picture arrives with the color, and last where the stone comes to rest.
         let reach = smooth(0.55, 0.75, r);
         let drawn = lerp(set, bright, reach);
