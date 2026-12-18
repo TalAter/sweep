@@ -1965,7 +1965,10 @@ fn draws_blocks(env: &std::collections::HashMap<String, String>) -> bool {
 /// 24-bit color and its own block characters.
 fn names_known_terminal(reply: &[u8]) -> bool {
     let reply = String::from_utf8_lossy(reply).to_lowercase();
-    let known = ["ghostty", "kitty", "wezterm", "iterm2", "foot", "contour"];
+    // Rex is built on Ghostty's engine.
+    let known = [
+        "ghostty", "rex", "kitty", "wezterm", "iterm2", "foot", "contour",
+    ];
     reply
         .split_once("\x1bp>|")
         .is_some_and(|(_, name)| known.iter().any(|k| name.starts_with(k)))
@@ -2223,6 +2226,9 @@ mod color_tests {
         assert!(!draws_blocks(&env("TERM_PROGRAM", "Apple_Terminal")));
         assert!(!draws_blocks(&env("TERM", "xterm-256color")));
         assert!(names_known_terminal(b"\x1bP>|iTerm2 3.5.4\x1b\\\x1b[?62c"));
+        assert!(names_known_terminal(
+            b"\x1bP>|rex 0.1.0-preview.20\x1b\\\x1b[?62;22c"
+        ));
         assert!(!names_known_terminal(
             b"\x1bP>|xterm.js(5.5.0)\x1b\\\x1b[?62c"
         ));
