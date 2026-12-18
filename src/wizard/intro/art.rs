@@ -18,17 +18,47 @@ static PIXELS: LazyLock<Vec<Option<Rgb>>> = LazyLock::new(|| {
     ROWS.iter().flat_map(row).collect()
 });
 
-fn pixel(x: i32, y: i32) -> Option<Rgb> {
+/// The picture without its grain: each pixel becomes the average of every pixel like it,
+/// repeated until like pixels agree. Rounded to 256 colors, the grain would turn into
+/// speckles of unrelated colors.
+static PLAIN: LazyLock<Vec<Option<Rgb>>> = LazyLock::new(|| {
+    let merge = |pixels: Vec<Option<Rgb>>| -> Vec<Option<Rgb>> {
+        let average = |own: &Option<Rgb>| {
+            let alike = pixels
+                .iter()
+                .flatten()
+                .filter(|c| far(Some(**c), *own) < 0.03);
+            let (sum, count) = alike.fold(([0.0; 3], 0.0), |(sum, count), c| {
+                (std::array::from_fn(|k| sum[k] + c[k]), count + 1.0)
+            });
+            own.map(|_| sum.map(|v: f32| v / count))
+        };
+        pixels.iter().map(average).collect()
+    };
+    (0..4).fold(PIXELS.clone(), |pixels, _| merge(pixels))
+});
+
+fn lookup(pixels: &[Option<Rgb>], x: i32, y: i32) -> Option<Rgb> {
     let inside = (0..SIZE as i32).contains(&x) && (0..SIZE as i32).contains(&y);
     inside
-        .then(|| PIXELS[y as usize * SIZE + x as usize])
+        .then(|| pixels[y as usize * SIZE + x as usize])
         .flatten()
 }
 
-/// The pixel at `p`, in house radii from the picture's middle.
-pub(super) fn at(p: Point) -> Option<Rgb> {
+/// How unlike two pixels are; bare background is unlike any color.
+fn far(a: Option<Rgb>, b: Option<Rgb>) -> f32 {
+    match (a, b) {
+        (Some(a), Some(b)) => (0..3).map(|i| (a[i] - b[i]).powi(2)).sum(),
+        (None, None) => 0.0,
+        _ => 3.0,
+    }
+}
+
+/// The pixel at `p`, in house radii from the picture's middle; `plain` drops the grain.
+pub(super) fn at(p: Point, plain: bool) -> Option<Rgb> {
     let half = SIZE as f32 / 2.0;
-    pixel(
+    lookup(
+        if plain { &PLAIN } else { &PIXELS },
         (half + p[0] * half).floor() as i32,
         (half + p[1] * half).floor() as i32,
     )
@@ -37,12 +67,9 @@ pub(super) fn at(p: Point) -> Option<Rgb> {
 /// Draws the picture with its corner at a cell. Each cell is a half block over a
 /// background; which half is the block is chosen for fonts that draw blocks shorter than
 /// the line, where a strip of background shows above an upper block and below a lower one.
-pub(super) fn print(buf: &mut Buffer, left: u16, top: u16) {
-    let far = |a: Option<Rgb>, b: Option<Rgb>| match (a, b) {
-        (Some(a), Some(b)) => (0..3).map(|i| (a[i] - b[i]).powi(2)).sum(),
-        (None, None) => 0.0,
-        _ => 3.0,
-    };
+pub(super) fn print(buf: &mut Buffer, left: u16, top: u16, plain: bool) {
+    let pixels: &[Option<Rgb>] = if plain { &PLAIN } else { &PIXELS };
+    let pixel = |x: i32, y: i32| lookup(pixels, x, y);
     for y in (0..SIZE as i32).step_by(2) {
         for x in 0..SIZE as i32 {
             let (upper, lower) = (pixel(x, y), pixel(x, y + 1));
@@ -118,7 +145,7 @@ mod tests {
     #[test]
     fn every_pixel_is_printed_as_half_of_a_cell() {
         let mut buf = Buffer::empty(Rect::new(0, 0, 40, 20));
-        print(&mut buf, 2, 1);
+        print(&mut buf, 2, 1, false);
         for (i, expected) in PIXELS.iter().enumerate() {
             let (x, y) = (i % SIZE, i / SIZE);
             let cell = &buf[(2 + x as u16, 1 + y as u16 / 2)];

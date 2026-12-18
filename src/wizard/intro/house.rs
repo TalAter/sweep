@@ -62,7 +62,7 @@ pub(super) fn draw(
                 (x as f32 + ox - house.center[0]) / house.radius,
                 (y as f32 + oy - house.center[1]) / house.radius,
             ];
-            let granite = granite([p[0] - stone[0], p[1] - stone[1]], t);
+            let granite = granite([p[0] - stone[0], p[1] - stone[1]], t, tones.plain);
             let sample = granite.or_else(|| house.ice(p, t, stone, iris, tones));
             if let Some(sample) = sample {
                 color = std::array::from_fn(|c| color[c] + sample[c]);
@@ -114,7 +114,7 @@ impl House {
         // The picture arrives with the color, and last where the stone comes to rest.
         let reach = smooth(0.55, 0.75, r);
         let drawn = lerp(set, bright, reach);
-        let picture = art::at(p);
+        let picture = art::at(p, tones.plain);
         if drawn >= 1.0 {
             return picture;
         }
@@ -132,14 +132,17 @@ fn stone_at(t: f32) -> Point {
 }
 
 /// The picture's stone at `p` from its middle, turning until it stops.
-fn granite(p: Point, t: f32) -> Option<Rgb> {
+fn granite(p: Point, t: f32, plain: bool) -> Option<Rgb> {
     if p[0].hypot(p[1]) > STONE_RADIUS {
         return None;
     }
     let left = 1.0 - ((t - STONE_IN) / (SHINE - STONE_IN)).clamp(0.0, 1.0);
     let (sin, cos) = (3.5 * left.powf(1.5)).sin_cos();
-    art::at([
-        REST[0] + p[0] * cos + p[1] * sin,
-        REST[1] + p[1] * cos - p[0] * sin,
-    ])
+    art::at(
+        [
+            REST[0] + p[0] * cos + p[1] * sin,
+            REST[1] + p[1] * cos - p[0] * sin,
+        ],
+        plain,
+    )
 }
