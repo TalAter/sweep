@@ -51,6 +51,8 @@ pub(super) struct Canvas {
     /// Set for a picture that stays on screen: cells are fitted to hide the seams that
     /// short block glyphs leave, which motion hides by itself.
     pub still: bool,
+    /// Set where block characters leave gaps: every cell is one color or left alone.
+    pub whole: bool,
 }
 
 impl Canvas {
@@ -61,6 +63,7 @@ impl Canvas {
             height,
             pixels: vec![([0.0; 3], 0.0); width * height],
             still: false,
+            whole: false,
         }
     }
     /// Paints over part of a pixel; on bare background it leaves a dot or nothing.
@@ -97,6 +100,15 @@ impl Canvas {
             };
             (c, coverage)
         });
+        if self.whole {
+            let covered = pixels.iter().all(|p| p.1 == Coverage::Solid);
+            return covered.then(|| Glyph {
+                ch: ' ',
+                fg: Color::Reset,
+                bg: color(mean(pixels.iter().map(|p| p.0))),
+                reversed: false,
+            });
+        }
         if self.still {
             return still(&pixels);
         }

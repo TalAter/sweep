@@ -8,6 +8,7 @@ use super::{Place, SHINE, Tones};
 
 /// When the house shrinks into the card, and when the stone slides in to rest at `SHINE`.
 const SHRINK: (f32, f32) = (3.95, 5.00);
+pub(super) const SETTLED: f32 = SHRINK.1;
 const STONE_IN: f32 = 4.00;
 const STONE_RADIUS: f32 = 0.31;
 /// Where the picture has the stone and the middle of its rings, in house radii from the

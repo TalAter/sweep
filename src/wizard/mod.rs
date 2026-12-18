@@ -138,10 +138,12 @@ pub fn preview_welcome(
     frame: &mut ratatui::Frame<'_>,
     appearance: Appearance,
     color_level: u8,
+    exact_blocks: bool,
     elapsed: Option<f32>,
 ) {
     let mut wizard = Wizard::new(appearance, Vec::new());
     wizard.color_level = color_level;
+    wizard.exact_blocks = exact_blocks;
     wizard.intro.set(elapsed);
     wizard.render(frame);
 }
@@ -158,7 +160,9 @@ pub async fn run(home: &Path, env: &HashMap<String, String>) -> anyhow::Result<O
     let signals = tui::SessionSignals::open()?;
     let appearance = tui::detect_appearance(home);
     let mut wizard = Wizard::new(appearance.appearance, providers::available(env));
-    wizard.color_level = tui::dialog_color_level();
+    let terminal = tui::dialog_terminal();
+    wizard.color_level = terminal.color_level;
+    wizard.exact_blocks = terminal.exact_blocks;
     if wizard.color_level >= 2 && tui::animation_allowed() {
         wizard.intro.set(Some(0.0));
     }

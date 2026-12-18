@@ -102,6 +102,7 @@ pub(super) fn draw(
     elapsed: Option<f32>,
     appearance: Appearance,
     color_level: u8,
+    exact_blocks: bool,
 ) {
     let light = appearance == Appearance::Light;
     let tones = tones(light, color_level < 3);
@@ -124,6 +125,7 @@ pub(super) fn draw(
                 area.x + corner.0 as u16,
                 area.y + corner.1 as u16,
                 tones.plain,
+                exact_blocks,
             );
         } else {
             house::draw(&mut canvas, END, None, [0.0; 2], place, &tones);
@@ -139,6 +141,8 @@ pub(super) fn draw(
         (place.logo.1 * 4.0 + path.height * 0.5) / 2.0,
     ];
     house::draw(&mut canvas, t, Some(&swept[..]), stage, place, &tones);
+    // Once the house has its final size it is drawn as it will rest.
+    canvas.whole = !exact_blocks && t >= house::SETTLED;
     let mut frame = Frame {
         cols: area.width as usize,
         rows: area.height as usize,

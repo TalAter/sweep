@@ -49,8 +49,10 @@ threading.Thread(target=server.serve_forever,daemon=True).start()
 URL=f'http://127.0.0.1:{server.server_port}'
 
 CURSOR_QUERY=b'\x1b[6n'
+TERMINAL_QUERY=b'\x1b[>q\x1b[c'
 class Session:
     answering=True  # whether cursor queries get a reply, as from a terminal that keeps up
+    terminal_reply='\x1b[?62c'  # the answer to the wizard's question about the terminal
     def __init__(self,args=(),canned=None,config=None,extra_env=None,piped_stdin=False,redirect_stdout=False,ignored_signal=None,wizard=False,cache=None):
         Server.provider_requests=[];Server.models_once_served=0
         self.home=tempfile.TemporaryDirectory(prefix='sweep-pty-')
@@ -79,7 +81,8 @@ class Session:
             try: data=os.read(self.master,65536)
             except OSError: return
             # Like a real terminal, report the cursor once the output before the query is read.
-            asked=self.output.count(CURSOR_QUERY);self.output+=data
+            asked=self.output.count(CURSOR_QUERY);named=self.output.count(TERMINAL_QUERY);self.output+=data
+            if self.output.count(TERMINAL_QUERY)>named: self.send(self.terminal_reply)
             for _ in range(self.output.count(CURSOR_QUERY)-asked if self.answering else 0): self.send('\x1b[1;1R')
     def visible(self,since=0):
         # Ratatui skips blank cells with cursor movements on unstyled screens.
@@ -450,12 +453,10 @@ def wizard_asks_terminal_for_truecolor():
     """Without COLORTERM, as over SSH, the terminal is asked. One that names itself as a
     24-bit terminal gets 24-bit color; one that only answers device attributes gets 256."""
     for reply,truecolor in [('\x1bP>|ghostty 1.2.0\x1b\\\x1b[?62c',True),('\x1b[?62c',False)]:
-        s=Wizard(extra_env={'COLORTERM':''})
+        s=Wizard(extra_env={'COLORTERM':''});s.terminal_reply=reply
         try:
-            end=time.monotonic()+8
-            while b'\x1b[>q' not in s.output and time.monotonic()<end: s.pump()
-            assert b'\x1b[>q' in s.output,s.output[-2000:]
-            s.send(reply);s.until('Takes ~45 seconds')
+            s.until('Takes ~45 seconds')
+            assert TERMINAL_QUERY in s.output
             assert (b'38;2;' in s.output)==truecolor,(truecolor,s.output[-2000:])
             s.send('\x1b');assert s.finish(0)==[]
         finally:s.close()

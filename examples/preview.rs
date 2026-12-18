@@ -37,9 +37,11 @@ fn main() {
         // An optional sixth argument freezes the intro that many seconds in.
         let elapsed = args.get(5).and_then(|s| s.parse().ok());
         let level = args.get(6).and_then(|s| s.parse().ok()).unwrap_or(3);
+        // A seventh argument of `whole` draws for a terminal whose blocks leave gaps.
+        let exact = args.get(7).is_none_or(|s| s != "whole");
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal
-            .draw(|f| sweep::wizard::preview_welcome(f, appearance, level, elapsed))
+            .draw(|f| sweep::wizard::preview_welcome(f, appearance, level, exact, elapsed))
             .unwrap();
         return print(&terminal, state, appearance);
     }

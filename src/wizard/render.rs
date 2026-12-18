@@ -278,6 +278,7 @@ pub(super) fn render(w: &Wizard, frame: &mut Frame<'_>) {
             w.intro.get(),
             w.appearance,
             w.color_level,
+            w.exact_blocks,
         ),
         None => w.intro.set(None),
     }
@@ -938,6 +939,22 @@ mod tests {
                 assert_eq!(buffer(&w, width, height), settled);
             }
         }
+    }
+
+    #[test]
+    fn terminals_whose_blocks_leave_gaps_get_the_house_in_whole_cells() {
+        let split = |w: &Wizard| {
+            let buf = buffer(w, 120, 32);
+            let half = |c: &&ratatui::buffer::Cell| matches!(c.symbol(), "▀" | "▄");
+            buf.content.iter().filter(half).count()
+        };
+        let mut w = all();
+        w.color_level = 3;
+        assert!(split(&w) > 0);
+        w.exact_blocks = false;
+        assert_eq!(split(&w), 0);
+        w.intro.set(Some(intro::END - 0.01));
+        assert_eq!(split(&w), 0, "the intro ends the same way");
     }
 
     #[test]

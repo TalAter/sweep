@@ -34,6 +34,8 @@ pub enum Step {
 pub struct Wizard {
     pub(super) appearance: Appearance,
     pub(super) color_level: u8,
+    /// Whether the terminal draws block characters exactly; see `tui::DialogTerminal`.
+    pub(super) exact_blocks: bool,
     pub(super) tick: usize,
     /// Seconds into the welcome intro; `None` once it has settled, been skipped, or
     /// was never started. The renderer ends it when the terminal has no room for it.
@@ -62,6 +64,7 @@ impl Wizard {
         Self {
             appearance,
             color_level: 3,
+            exact_blocks: true,
             tick: 0,
             intro: Cell::new(None),
             nerd_fonts: false,

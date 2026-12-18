@@ -1908,6 +1908,69 @@ pub fn dialog_color_level() -> u8 {
     level
 }
 
+/// What a full-screen dialog that draws pictures can count on from its terminal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DialogTerminal {
+    pub color_level: u8,
+    /// The terminal draws block characters itself, exactly filling their part of the
+    /// cell. Others take them from the font, which often leaves gaps between lines.
+    pub exact_blocks: bool,
+}
+
+/// Like [`dialog_color_level`], and also learns whether block characters are exact. Only
+/// terminals known to draw them count, by the environment or by the name they answer with.
+pub fn dialog_terminal() -> DialogTerminal {
+    use std::io::IsTerminal;
+    let env = std::env::vars().collect();
+    let mut color_level = color_level_with(io::stderr().is_terminal(), &env);
+    let mut exact_blocks = draws_blocks(&env);
+    let unsure = color_level == 2 && !env.contains_key("FORCE_COLOR");
+    if color_level >= 2
+        && (unsure || !exact_blocks)
+        && let Some(reply) = ask_terminal()
+    {
+        if unsure && has_truecolor(&reply) {
+            color_level = 3;
+        }
+        exact_blocks |= names_known_terminal(&reply);
+    }
+    DialogTerminal {
+        color_level,
+        exact_blocks,
+    }
+}
+
+/// Whether the environment names a terminal that draws block characters itself.
+fn draws_blocks(env: &std::collections::HashMap<String, String>) -> bool {
+    let is =
+        |key: &str, values: &[&str]| env.get(key).is_some_and(|v| values.contains(&v.as_str()));
+    is("TERM_PROGRAM", &["iTerm.app", "ghostty", "WezTerm"])
+        || is("LC_TERMINAL", &["iTerm2"])
+        || is(
+            "TERM",
+            &[
+                "xterm-kitty",
+                "xterm-ghostty",
+                "alacritty",
+                "foot",
+                "wezterm",
+            ],
+        )
+        || ["KITTY_WINDOW_ID", "ALACRITTY_SOCKET", "WEZTERM_EXECUTABLE"]
+            .iter()
+            .any(|key| env.contains_key(*key))
+}
+
+/// Whether a reply to [`TRUECOLOR_QUERY`] carries the name of a terminal known to draw
+/// 24-bit color and its own block characters.
+fn names_known_terminal(reply: &[u8]) -> bool {
+    let reply = String::from_utf8_lossy(reply).to_lowercase();
+    let known = ["ghostty", "kitty", "wezterm", "iterm2", "foot", "contour"];
+    reply
+        .split_once("\x1bp>|")
+        .is_some_and(|(_, name)| known.iter().any(|k| name.starts_with(k)))
+}
+
 /// Sets a 24-bit background and asks for the current attributes back, asks for the
 /// terminal's name, and ends with a device-attributes request that every terminal answers.
 const TRUECOLOR_QUERY: &[u8] = b"\x1b[48;2;1;2;3m\x1bP$qm\x1b\\\x1b[0m\x1b[>q\x1b[c";
@@ -1927,9 +1990,7 @@ fn has_truecolor(reply: &[u8]) -> bool {
                 .windows(3)
                 .any(|rgb| rgb[0] == "1" && rgb[1] == "2" && rgb[2].starts_with('3'))
     });
-    let known = ["ghostty", "kitty", "wezterm", "iterm2", "foot", "contour"];
-    let named = after("\x1bp>|").is_some_and(|name| known.iter().any(|k| name.starts_with(k)));
-    echoed || named
+    echoed || names_known_terminal(reply.as_bytes())
 }
 
 /// Writes [`TRUECOLOR_QUERY`] to the controlling terminal and collects its replies, or
@@ -2153,6 +2214,19 @@ mod color_tests {
         env.remove("LC_TERMINAL");
         env.insert("COLORTERM".into(), "truecolor".into());
         assert_eq!(color_level_with(true, &env), 3);
+    }
+    #[test]
+    fn block_drawing_terminals_are_known_by_environment_or_name() {
+        let env = |key: &str, value: &str| HashMap::from([(key.to_string(), value.to_string())]);
+        assert!(draws_blocks(&env("LC_TERMINAL", "iTerm2")));
+        assert!(draws_blocks(&env("TERM", "xterm-ghostty")));
+        assert!(!draws_blocks(&env("TERM_PROGRAM", "Apple_Terminal")));
+        assert!(!draws_blocks(&env("TERM", "xterm-256color")));
+        assert!(names_known_terminal(b"\x1bP>|iTerm2 3.5.4\x1b\\\x1b[?62c"));
+        assert!(!names_known_terminal(
+            b"\x1bP>|xterm.js(5.5.0)\x1b\\\x1b[?62c"
+        ));
+        assert!(!names_known_terminal(b"\x1b[?62c"));
     }
     #[test]
     fn terminal_replies_reveal_truecolor() {

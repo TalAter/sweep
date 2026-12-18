@@ -64,10 +64,12 @@ pub(super) fn at(p: Point, plain: bool) -> Option<Rgb> {
     )
 }
 
-/// Draws the picture with its corner at a cell. Each cell is a half block over a
-/// background; which half is the block is chosen for fonts that draw blocks shorter than
-/// the line, where a strip of background shows above an upper block and below a lower one.
-pub(super) fn print(buf: &mut Buffer, left: u16, top: u16, plain: bool) {
+/// Draws the picture with its corner at a cell. With `split`, each cell is a half block
+/// over a background; which half is the block is chosen for fonts that draw blocks shorter
+/// than the line, where a strip of background shows above an upper block and below a lower
+/// one. Without it, each cell covered by two pixels is filled with their average, which no
+/// font can break up.
+pub(super) fn print(buf: &mut Buffer, left: u16, top: u16, plain: bool, split: bool) {
     let pixels: &[Option<Rgb>] = if plain { &PLAIN } else { &PIXELS };
     let pixel = |x: i32, y: i32| lookup(pixels, x, y);
     for y in (0..SIZE as i32).step_by(2) {
@@ -78,6 +80,13 @@ pub(super) fn print(buf: &mut Buffer, left: u16, top: u16, plain: bool) {
                 continue;
             }
             let cell = &mut buf[position];
+            if !split {
+                if let (Some(upper), Some(lower)) = (upper, lower) {
+                    let both = std::array::from_fn(|k| (upper[k] + lower[k]) / 2.0);
+                    cell.set_char(' ').set_bg(color(both));
+                }
+                continue;
+            }
             let behind = cell.bg;
             let paint = |c: Option<Rgb>| c.map_or(behind, color);
             // The strip belongs to the other half; it shows least against the pixel it
@@ -143,9 +152,20 @@ mod tests {
     use ratatui::{layout::Rect, style::Color};
 
     #[test]
+    fn without_split_cells_every_cell_is_one_color_or_untouched() {
+        let mut buf = Buffer::empty(Rect::new(0, 0, 36, 18));
+        print(&mut buf, 0, 0, false, false);
+        assert!(buf.content.iter().all(|cell| cell.symbol() == " "));
+        // The middle is filled; the outline's half-covered cells are left to the card.
+        assert_ne!(buf[(18, 9)].bg, Color::Reset);
+        assert_eq!(buf[(12, 0)].bg, Color::Reset);
+        assert_ne!(buf[(12, 1)].bg, Color::Reset);
+    }
+
+    #[test]
     fn every_pixel_is_printed_as_half_of_a_cell() {
         let mut buf = Buffer::empty(Rect::new(0, 0, 40, 20));
-        print(&mut buf, 2, 1, false);
+        print(&mut buf, 2, 1, false, true);
         for (i, expected) in PIXELS.iter().enumerate() {
             let (x, y) = (i % SIZE, i / SIZE);
             let cell = &buf[(2 + x as u16, 1 + y as u16 / 2)];
