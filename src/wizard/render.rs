@@ -407,6 +407,10 @@ fn content(w: &Wizard, width: u16, wp: &WizardPalette, grand: bool) -> Content {
                     .lines
                     .push(Line::styled(row, Style::default().fg(fg).bold()));
             }
+            // The larger logo needs room below it.
+            if grand {
+                content.lines.extend([blank(), blank()]);
+            }
             let brew = Span::styled("brew", Style::default().fg(wp.gold).bold());
             let text = |s: &'static str| Span::styled(s, Style::default().fg(body));
             content.lines.push(Line::from(vec![
@@ -981,7 +985,8 @@ mod tests {
         w.color_level = 3;
         let buf = buffer(&w, 140, 36);
         let lines = rows(&buf);
-        assert!(lines.iter().any(|r| r.contains(LARGE_LOGO[8])));
+        let line = |text: &str| lines.iter().position(|r| r.contains(text)).unwrap();
+        assert_eq!(line("cannot brew") - line(LARGE_LOGO[8]), 3);
         let house = |buf: &Buffer| {
             let painted = |p: &ratatui::layout::Position| buf[*p].bg != Color::Reset;
             let columns: Vec<u16> = buf.area.positions().filter(painted).map(|p| p.x).collect();
