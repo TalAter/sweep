@@ -69,7 +69,7 @@ pub(super) fn draw(
     };
     // Ice beyond the house closes in on it like an iris.
     let iris = grow(width.hypot(height), radius * EDGE);
-    let stone = stone_at(t);
+    let stone = stone_at(t, picture.rise);
     for (i, pixel) in canvas.pixels.iter_mut().enumerate() {
         let (x, y) = (i % canvas.width, i / canvas.width);
         let cleaned = swept.map_or(LEAVE, |swept| swept[i]);
@@ -113,7 +113,8 @@ impl House<'_> {
     /// The ice at `p`, in house radii: thin dim rings out to `iris` while large, the picture
     /// once settled.
     fn ice(&self, p: Point, t: f32, stone: Point, iris: f32, tones: &Tones) -> Option<Rgb> {
-        let r = (p[0] - MIDDLE[0]).hypot(p[1] - MIDDLE[1]);
+        let rise = self.picture.rise;
+        let r = (p[0] - MIDDLE[0]).hypot(p[1] - MIDDLE[1] + rise);
         let soft = lerp(0.8, 0.2, self.settled) / self.radius;
         let within = |large: f32, small: f32| {
             let edge = lerp(large, small, self.settled);
@@ -132,7 +133,11 @@ impl House<'_> {
         // A small drop shadow while the stone travels deepens into the picture's as it
         // nears its rest, so nothing changes once it stops.
         let from = |dx: f32, dy: f32| (p[0] - stone[0] - dx).hypot(p[1] - stone[1] - dy);
-        let near = smooth(0.9, 0.0, (stone[0] - REST[0]).hypot(stone[1] - REST[1]));
+        let near = smooth(
+            0.9,
+            0.0,
+            (stone[0] - REST[0]).hypot(stone[1] - REST[1] + rise),
+        );
         let travelling = 0.85 * smooth(0.42, 0.24, from(0.12, 0.19));
         let resting = smooth(CAST.1, CAST.0, from(CAST_FROM[0], CAST_FROM[1]));
         let shade = mix(tones.shade, hex(CAST_COLOR), near);
@@ -149,11 +154,11 @@ impl House<'_> {
 }
 
 /// The stone's position in house radii: in from the right, curling as it slows.
-fn stone_at(t: f32) -> Point {
+fn stone_at(t: f32, rise: f32) -> Point {
     let left = 1.0 - ((t - STONE_IN) / (SHINE - STONE_IN)).clamp(0.0, 1.0);
     [
         REST[0] + 3.4 * left.powf(1.7),
-        REST[1] + 0.8 * left.powf(1.2),
+        REST[1] - rise + 0.8 * left.powf(1.2),
     ]
 }
 
@@ -166,6 +171,6 @@ fn granite(picture: &Picture, p: Point, t: f32) -> Option<Rgb> {
     let (sin, cos) = (3.5 * left.powf(1.5)).sin_cos();
     picture.at([
         REST[0] + p[0] * cos + p[1] * sin,
-        REST[1] + p[1] * cos - p[0] * sin,
+        REST[1] - picture.rise + p[1] * cos - p[0] * sin,
     ])
 }

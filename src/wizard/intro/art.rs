@@ -10,6 +10,8 @@ use std::sync::LazyLock;
 pub(super) struct Picture {
     size: usize,
     pixels: Vec<Option<Rgb>>,
+    /// How far above their usual place its rings and stone are drawn, in house radii.
+    pub(super) rise: f32,
 }
 
 struct Set {
@@ -25,7 +27,10 @@ static FINE_SET: LazyLock<Set> = LazyLock::new(|| Set::new(file(include_str!("ho
 static WHOLE_SET: LazyLock<Set> = LazyLock::new(|| Set::new(file(include_str!("house54w.txt"))));
 
 fn file(text: &str) -> Picture {
-    Picture::parse(&text.lines().collect::<Vec<_>>())
+    Picture {
+        rise: 1.4 / 36.0,
+        ..Picture::parse(&text.lines().collect::<Vec<_>>())
+    }
 }
 
 /// The picture for a house `columns` wide, if one is drawn at that size. `plain` drops the
@@ -61,6 +66,7 @@ impl Picture {
             .flat_map(|row| (0..size).map(move |x| pixel(row, x)));
         Self {
             size,
+            rise: 0.0,
             pixels: cells.map(|c| c.map(hex)).collect(),
         }
     }
@@ -84,6 +90,7 @@ impl Picture {
         };
         Self {
             size: self.size,
+            rise: self.rise,
             pixels: (0..4).fold(self.pixels.clone(), |pixels, _| merge(pixels)),
         }
     }
