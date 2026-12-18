@@ -142,11 +142,15 @@ pub(super) fn render(w: &Wizard, frame: &mut Frame<'_>) {
         .map(|l| first_row[l]);
     let input_row = content.input_line.map(|l| first_row[l]);
     let body_rows = body_rows.min(u16::MAX as usize) as u16;
-    let body_rows = if wide {
-        body_rows.max(ART_HEIGHT)
+    // Beside the house the copy sits level with it rather than at the top of the card.
+    let blank = |line: &&Line| line.width() == 0;
+    let trailing = content.lines.iter().rev().take_while(blank).count() as u16;
+    let drop = if wide {
+        ART_HEIGHT.saturating_sub(body_rows - trailing) / 2
     } else {
-        body_rows
+        0
     };
+    let body_rows = body_rows.max(if wide { ART_HEIGHT } else { 0 });
     // Padding rows (below the top border, around the action bar) are dropped when the
     // terminal cannot fit the padded body, keeping the action bar and cursor row on screen.
     let pad = u16::from(body_rows.saturating_add(6) <= area.height);
@@ -200,7 +204,12 @@ pub(super) fn render(w: &Wizard, frame: &mut Frame<'_>) {
     if scrollable && max_scroll > 0 {
         content.actions.insert(0, ("↑↓", "to scroll"));
     }
-    let body_area = Rect::new(inner.x + content.indent, inner.y, body_width, body_height);
+    let body_area = Rect::new(
+        inner.x + content.indent,
+        inner.y + drop,
+        body_width,
+        body_height.saturating_sub(drop),
+    );
     frame.render_widget(
         Paragraph::new(content.lines)
             .wrap(Wrap { trim: false })
@@ -942,6 +951,11 @@ mod tests {
             rows.map(|p| p.y).collect::<Vec<_>>()
         };
         assert!(!drawn(&settled).is_empty(), "the stone's handle");
+        // The copy is centered on the house: as many rows from the card's edge to the
+        // logo as from the last line to the action bar.
+        let lines = rows(&settled);
+        let at = |needle: &str| lines.iter().position(|r| r.contains(needle)).unwrap();
+        assert_eq!(at("╗") - at("╭"), at("⏎ to continue") - at("Takes ~45"));
         let halves = |cell: &ratatui::buffer::Cell| match cell.symbol() {
             "▀" => Some([cell.fg, cell.bg]),
             "▄" => Some([cell.bg, cell.fg]),
